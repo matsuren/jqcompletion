@@ -52,3 +52,25 @@ func TestReadStdinToFile(t *testing.T) {
 		}
 	})
 }
+
+func TestJqCommand(t *testing.T) {
+	tests := []struct {
+		name    string
+		query   string
+		isSlurp bool
+		want    string
+	}{
+		{"plain", ".user.name", false, `jq '.user.name'`},
+		{"slurp", ".[].name", true, `jq -s '.[].name'`},
+		{"single quote", `."it's"`, false, `jq '."it'\''s"'`},
+		{"slurp with two single quotes", `."'a'"`, true, `jq -s '."'\''a'\''"'`},
+		{"other shell characters", `."$HOME" | "\(.a)"`, false, `jq '."$HOME" | "\(.a)"'`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := jqCommand(tt.query, tt.isSlurp); got != tt.want {
+				t.Errorf("got %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
