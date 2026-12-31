@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/exp/teatest"
 )
 
@@ -160,5 +161,32 @@ func TestUIDebounceQuery(t *testing.T) {
 	items := finalModel.component.GetItems()
 	if len(items) < 10 {
 		t.Errorf("list is not updated: %#v", items)
+	}
+}
+
+func TestLongQueryStaysOnOneLine(t *testing.T) {
+	for _, width := range []int{8, 9, 30, 50, 51} {
+		component := New()
+		component, _ = component.Update(tea.WindowSizeMsg{Width: width, Height: 20})
+		empty := lipgloss.Height(component.View())
+		for length := 1; length <= 2*width; length++ {
+			typed := []rune("x名")[length%2]
+			component, _ = component.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{typed}})
+			if got := lipgloss.Height(component.View()); got != empty {
+				t.Errorf("width %d: %d characters make the view %d lines high, want %d", width, length, got, empty)
+				break
+			}
+		}
+	}
+}
+
+func TestNarrowWindowDoesNotCrash(t *testing.T) {
+	for width := 0; width < 8; width++ {
+		component := New()
+		component, _ = component.Update(tea.WindowSizeMsg{Width: width, Height: 20})
+		component, _ = component.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".users")})
+		if component.View() == "" {
+			t.Errorf("width %d: the view is empty", width)
+		}
 	}
 }
