@@ -225,16 +225,20 @@ func runQuery(queryStr string, jsonData interface{}) ([]interface{}, error) {
 	return results, nil
 }
 
+func joinResults(results []interface{}) interface{} {
+	if len(results) == 1 {
+		return results[0]
+	}
+	return results
+}
+
 // QueryJsonData returns a single result as is, and multiple results as one array.
 func QueryJsonData(queryStr string, jsonData interface{}) (interface{}, error) {
 	results, err := runQuery(queryStr, jsonData)
 	if err != nil {
 		return nil, err
 	}
-	if len(results) == 1 {
-		return results[0], nil
-	}
-	return results, nil
+	return joinResults(results), nil
 }
 
 // historyQuery returns a jq query that gives the output of queryStr as one value.
@@ -258,16 +262,15 @@ func historyQuery(queryStr string, jsonData interface{}) (string, error) {
 	return "[" + query.String() + "]", nil
 }
 
-func RobustQueryJsonData(queryStr string, jsonData interface{}) (string, interface{}) {
-	queryCandidates := generateQueryCandidates(queryStr)
-	for _, query := range queryCandidates {
-		results, err := QueryJsonData(query, jsonData)
+func RobustQueryJsonData(queryStr string, jsonData interface{}) (evaluated string, output interface{}, count int) {
+	for _, query := range generateQueryCandidates(queryStr) {
+		results, err := runQuery(query, jsonData)
 		logger.Debug(fmt.Sprintf("query: %v and got: %v, %v", query, results, err))
 		if err == nil {
-			return query, results
+			return query, joinResults(results), len(results)
 		}
 	}
-	return "", "ERROR: Cannot find"
+	return "", "ERROR: Cannot find", 0
 }
 
 func generateQueryCandidates(queryStr string) []string {

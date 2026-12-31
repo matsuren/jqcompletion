@@ -100,11 +100,13 @@ func readOnlyFileExecTeaCmd(jsonData interface{}) tea.Cmd {
 
 func (m model) UpdateJsonOutputViewByQuery(query string) model {
 	var jsonData interface{}
-	m.queryEval, jsonData = RobustQueryJsonData(query, m.rawJsonData)
+	var count int
+	m.queryEval, jsonData, count = RobustQueryJsonData(query, m.rawJsonData)
 	err := m.jsonOutputView.SetJsonData(jsonData)
 	if err != nil {
 		panic(err)
 	}
+	m.jsonOutputView.SetTitle(outputTitle(jsonData, count))
 	m.jsonKeyView.SetComment(m.queryHist + m.queryEval)
 	return m
 }
@@ -149,4 +151,5 @@ func (m *model) SetJsonData(jsonData interface{}) {
 	if err != nil {
 		panic(err)
 	}
+	m.jsonOutputView.SetTitle(outputTitle(m.rawJsonData, 1))
 }
