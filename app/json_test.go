@@ -334,7 +334,7 @@ func TestSuggestedPathsFindSpecialKeys(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.key, func(t *testing.T) {
 			data := map[string]interface{}{"outer": map[string]interface{}{tt.key: "found"}}
-			paths := queriesOf(newCompletionEngine(data).Query(context.Background(), "."))
+			paths := queriesOf(rowsFor(newCompletionEngine(data), "."))
 			slices.Sort(paths)
 			if want := []string{".", ".outer", tt.want}; !reflect.DeepEqual(paths, want) {
 				t.Fatalf("paths: got %q, want %q", paths, want)

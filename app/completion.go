@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/matsuren/jqcompletion/queryview"
@@ -21,10 +20,11 @@ const (
 )
 
 type completionEngine struct {
-	data         interface{}
-	stages       sync.Map
-	values       func() []foundValue
-	cancelLatest atomic.Pointer[context.CancelFunc]
+	data        interface{}
+	stages      sync.Map
+	values      []foundValue // written once, before valuesReady is closed
+	valuesReady chan struct{}
+	listOnce    sync.Once
 }
 
 type stage struct {
@@ -33,10 +33,7 @@ type stage struct {
 }
 
 func newCompletionEngine(jsonData interface{}) *completionEngine {
-	e := &completionEngine{
-		data:   jsonData,
-		values: sync.OnceValue(func() []foundValue { return listValues(jsonData) }),
-	}
+	e := &completionEngine{data: jsonData, valuesReady: make(chan struct{})}
 	e.stages.Store(".", newStage([]interface{}{e.data}))
 	return e
 }
@@ -76,16 +73,30 @@ func (e *completionEngine) stageAfter(ctx context.Context, query string) stage {
 	return s
 }
 
-func (e *completionEngine) Query(ctx context.Context, query string) []queryview.Suggestion {
-	ctx, cancel := context.WithTimeout(ctx, suggestionLimit)
-	defer cancel()
-	if cancelPrevious := e.cancelLatest.Swap(&cancel); cancelPrevious != nil {
-		(*cancelPrevious)()
+// Query returns an error if ctx ended the search before it was complete.
+func (e *completionEngine) Query(ctx context.Context, query string) ([]queryview.Suggestion, error) {
+	needle, isValueSearch := strings.CutPrefix(query, valueSearchPrefix)
+	if _, hasLimit := ctx.Deadline(); isValueSearch && hasLimit {
+		// A key press has a limit. In a value search the input is not a jq query, so the key needs a row.
+		ctx = context.WithoutCancel(ctx)
 	}
 
-	if needle, ok := strings.CutPrefix(query, valueSearchPrefix); ok {
-		return searchValues(ctx, needle, e.values())
+	var rows []queryview.Suggestion
+	if isValueSearch {
+		rows = e.findValues(ctx, needle)
+	} else {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, suggestionLimit)
+		defer stop()
+		rows = e.complete(ctx, query)
 	}
+	if len(rows) == 0 && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return rows, nil
+}
+
+func (e *completionEngine) complete(ctx context.Context, query string) []queryview.Suggestion {
 	if query == "" {
 		query = "."
 	}
@@ -137,6 +148,23 @@ func (e *completionEngine) Query(ctx context.Context, query string) []queryview.
 		}
 	}
 	return rows
+}
+
+// findValues lists the values of the data first, if no search did this before.
+// That can take seconds for a large file, so it continues when ctx ends.
+func (e *completionEngine) findValues(ctx context.Context, needle string) []queryview.Suggestion {
+	e.listOnce.Do(func() {
+		go func() {
+			e.values = listValues(e.data)
+			close(e.valuesReady)
+		}()
+	})
+	select {
+	case <-e.valuesReady:
+		return searchValues(ctx, needle, e.values)
+	case <-ctx.Done():
+		return nil
+	}
 }
 
 func isKey(name string, paths []queryview.Suggestion) bool {

@@ -40,6 +40,11 @@ func queriesOf(rows []queryview.Suggestion) []string {
 	return queries
 }
 
+func rowsFor(engine *completionEngine, typed string) []queryview.Suggestion {
+	rows, _ := engine.Query(context.Background(), typed)
+	return rows
+}
+
 func TestCompletionFirstRow(t *testing.T) {
 	tests := []struct {
 		name, json, typed string
@@ -76,7 +81,7 @@ func TestCompletionFirstRow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rows := newCompletionEngine(parseJson(t, tt.json)).Query(context.Background(), tt.typed)
+			rows := rowsFor(newCompletionEngine(parseJson(t, tt.json)), tt.typed)
 			if len(rows) == 0 {
 				t.Fatalf("no rows for %q, want %v", tt.typed, tt.want)
 			}
@@ -96,7 +101,7 @@ func TestCompletionMarksArraysThatAreNotAlwaysThere(t *testing.T) {
 		".", ".[]", ".[].items", ".[].items[]?", ".[].items[]?.id",
 		".[].items[]?.parts", ".[].items[]?.parts[]", ".[].name",
 	}
-	got := queriesOf(engine.Query(context.Background(), "."))
+	got := queriesOf(rowsFor(engine, "."))
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("rows = %v, want %v", got, want)
@@ -114,7 +119,7 @@ func TestCompletionOffersBuiltinsForTheInputType(t *testing.T) {
 	}
 	engine := newCompletionEngine(parseJson(t, shop))
 	for _, tt := range tests {
-		queries := queriesOf(engine.Query(context.Background(), tt.query))
+		queries := queriesOf(rowsFor(engine, tt.query))
 		if !slices.Contains(queries, tt.query+tt.offered) {
 			t.Errorf("%q does not offer %s: %v", tt.query, tt.offered, queries)
 		}
@@ -127,7 +132,7 @@ func TestCompletionOffersBuiltinsForTheInputType(t *testing.T) {
 func TestCompletionHasNoRows(t *testing.T) {
 	engine := newCompletionEngine(parseJson(t, shop))
 	for _, typed := range []string{"nomatch", ".users | map(select(.age >", `.users | join(`, ".nothing | len", "repeat(", "repeat (", ".users |= le", ".users | until("} {
-		if rows := engine.Query(context.Background(), typed); len(rows) != 0 {
+		if rows := rowsFor(engine, typed); len(rows) != 0 {
 			t.Errorf("rows for %q = %v, want none", typed, rows)
 		}
 	}
@@ -136,7 +141,7 @@ func TestCompletionHasNoRows(t *testing.T) {
 func TestCompletionStopsEndlessQuery(t *testing.T) {
 	engine := newCompletionEngine(parseJson(t, shop))
 	done := make(chan []queryview.Suggestion, 1)
-	go func() { done <- engine.Query(context.Background(), "until(false; .)") }()
+	go func() { done <- rowsFor(engine, "until(false; .)") }()
 	select {
 	case rows := <-done:
 		if len(rows) != 0 {
@@ -169,7 +174,7 @@ func TestCompletionSharesDataWithOutput(t *testing.T) {
 	go func() {
 		defer close(done)
 		for _, query := range []string{".users | ", ".users[] | ", ".users | map(select(.age > 30"} {
-			engine.Query(context.Background(), query)
+			rowsFor(engine, query)
 		}
 	}()
 	for range 20 {
@@ -300,7 +305,7 @@ func TestPipeKeyDoesNotWaitForEndlessQuery(t *testing.T) {
 		background.Add(1)
 		go func() {
 			defer background.Done()
-			m.engine.Query(context.Background(), endless)
+			rowsFor(m.engine, endless)
 		}()
 		time.Sleep(50 * time.Millisecond)
 	}

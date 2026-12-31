@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/itchyny/gojq"
 	"github.com/matsuren/jqcompletion/queryview"
@@ -23,10 +24,50 @@ const (
 
 // valueNode is a path in the data, such as .users[].name. All array items share one node.
 type valueNode struct {
-	steps  []string // such as ".users", "[]", ".name", with ? after a step that fails on some values
+	parent *valueNode
+	step   string // such as ".users" or "[]"
 	fields map[string]*valueNode
 	item   *valueNode
 	seen   map[interface{}]bool
+
+	objects, arrays, nulls, scalars int // number of values of each type at this path
+}
+
+func newValueNode(parent *valueNode, step string) *valueNode {
+	return &valueNode{parent: parent, step: step, fields: map[string]*valueNode{}, seen: map[interface{}]bool{}}
+}
+
+func (n *valueNode) total() int { return n.objects + n.arrays + n.nulls + n.scalars }
+
+func (n *valueNode) isField() bool { return n.parent != nil && !isIteration(n.step) }
+
+// canBeNull tells whether the path gives null for some values, for example because a key is missing.
+func (n *valueNode) canBeNull() bool {
+	return n.nulls > 0 || n.isField() && (n.parent.canBeNull() || n.total() < n.parent.objects)
+}
+
+// isMixed tells whether a step before this node also iterates over the fields of objects.
+// The values of those fields are not counted in the nodes.
+func (n *valueNode) isMixed() bool {
+	return n.parent != nil && (n.parent.isMixed() || !n.isField() && n.parent.objects > 0)
+}
+
+// steps returns the steps from the root, with ? after each step that fails on some values.
+func (n *valueNode) steps() []string {
+	if n.parent == nil {
+		return nil
+	}
+	fails := n.parent.isMixed() || n.parent.scalars > 0
+	if n.isField() {
+		fails = fails || n.parent.arrays > 0
+	} else {
+		fails = fails || n.parent.canBeNull()
+	}
+	step := n.step
+	if fails {
+		step += "?"
+	}
+	return append(n.parent.steps(), step)
 }
 
 type foundValue struct {
@@ -38,32 +79,29 @@ type foundValue struct {
 // listValues returns each different value of each path in jsonData, without null.
 func listValues(jsonData interface{}) []foundValue {
 	var values []foundValue
-	child := func(parent *valueNode, step string) *valueNode {
-		steps := append(slices.Clip(parent.steps), step)
-		if hasIterationError(joinSteps(steps), jsonData) {
-			steps[len(steps)-1] += "?"
-		}
-		return &valueNode{steps: steps, fields: map[string]*valueNode{}, seen: map[interface{}]bool{}}
-	}
 	var visit func(node *valueNode, v interface{})
 	visit = func(node *valueNode, v interface{}) {
 		switch v := v.(type) {
 		case nil:
+			node.nulls++
 		case map[string]interface{}:
+			node.objects++
 			for _, key := range slices.Sorted(maps.Keys(v)) {
 				if node.fields[key] == nil {
-					node.fields[key] = child(node, fieldAccess(key))
+					node.fields[key] = newValueNode(node, fieldAccess(key))
 				}
 				visit(node.fields[key], v[key])
 			}
 		case []interface{}:
+			node.arrays++
 			if node.item == nil && len(v) > 0 {
-				node.item = child(node, "[]")
+				node.item = newValueNode(node, "[]")
 			}
 			for _, item := range v {
 				visit(node.item, item)
 			}
 		default:
+			node.scalars++
 			if node.seen[v] {
 				return
 			}
@@ -75,13 +113,22 @@ func listValues(jsonData interface{}) []foundValue {
 			values = append(values, foundValue{node, v, text})
 		}
 	}
-	visit(&valueNode{fields: map[string]*valueNode{}, seen: map[interface{}]bool{}}, jsonData)
+	visit(newValueNode(nil, ""), jsonData)
 	return values
 }
 
+// literal returns v as jq text. It escapes the characters that the query input removes.
 func literal(v interface{}) string {
-	text, _ := gojq.Marshal(v) // never fails for a JSON value
-	return string(text)
+	marshaled, _ := gojq.Marshal(v) // never fails for a JSON value
+	var text strings.Builder
+	for _, r := range string(marshaled) {
+		if r == unicode.ReplacementChar || unicode.IsControl(r) {
+			fmt.Fprintf(&text, `\u%04x`, r)
+		} else {
+			text.WriteRune(r)
+		}
+	}
+	return text.String()
 }
 
 func joinSteps(steps []string) string {
@@ -97,7 +144,7 @@ func isIteration(step string) bool { return strings.HasPrefix(step, "[]") }
 // query returns a jq query that selects the array items with this value.
 // matched is the part of the text that the user searched for.
 func (f foundValue) query(matched string) string {
-	steps := f.node.steps
+	steps := f.node.steps()
 	lastField := len(steps) - 1
 	for lastField >= 0 && isIteration(steps[lastField]) {
 		lastField--
