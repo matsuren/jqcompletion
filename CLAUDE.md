@@ -35,7 +35,9 @@ This is a [Bubbletea](https://github.com/charmbracelet/bubbletea) TUI app (Elm a
 
 ### Packages
 
-- **`app/` (package `main`)** — Top-level bubbletea model and entry point
+- **`main.go`** — Starts `app.Main`. goreleaser writes the version into its variables. It is at the top level so that `go install github.com/matsuren/jqcompletion@latest` works.
+
+- **`app/`** — Top-level bubbletea model
   - `main.go`: CLI arg parsing, optional editor launch (when no file given), bubbletea `Program` setup. On exit, prints the final jq query.
   - `app.go`: Root `model` struct composing `queryview.Model` and `jsonview.Model`. Handles `WindowSizeMsg` (splits width 50/50), `SelectionChangedMsg` (updates JSON output on list nav), `KeyEnter` (evaluates current query), `KeyCtrlT` (switches the output between JSON and key tree), `KeyCtrlS` (saves query to history and opens result read-only in `$EDITOR`).
   - `json.go`: jq query execution via `gojq` (`runQuery`, `RobustQueryJsonData`). `RobustQueryJsonData` falls back to progressively shorter prefix queries, cut at `.` or `|`, if the exact query fails.

@@ -26,7 +26,7 @@ mv jqcompletion $HOME/.local/bin
 
 Or
 ```
-go install github.com/matsuren/jqcompletion
+go install github.com/matsuren/jqcompletion@latest
 ```
 
 ## Usage

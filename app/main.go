@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"errors"
@@ -12,13 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-var (
-	version = "dev"
-	commit  = "none"
-	date    = "unknown"
-)
-
-func main() {
+func Main(version, commit, date string) {
 	if os.Getenv("DEBUGLOG") != "" {
 		f, err := tea.LogToFile("debug.log", "queryview")
 		if err != nil {

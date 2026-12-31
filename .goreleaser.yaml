@@ -1,5 +1,5 @@
 version: 2
 builds:
-  - main: ./app
+  - main: .
 changelog:
   use: github-native
