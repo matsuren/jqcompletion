@@ -23,6 +23,7 @@ const (
 type completionEngine struct {
 	data         interface{}
 	stages       sync.Map
+	values       func() []foundValue
 	cancelLatest atomic.Pointer[context.CancelFunc]
 }
 
@@ -32,7 +33,10 @@ type stage struct {
 }
 
 func newCompletionEngine(jsonData interface{}) *completionEngine {
-	e := &completionEngine{data: jsonData}
+	e := &completionEngine{
+		data:   jsonData,
+		values: sync.OnceValue(func() []foundValue { return listValues(jsonData) }),
+	}
 	e.stages.Store(".", newStage([]interface{}{e.data}))
 	return e
 }
@@ -79,6 +83,9 @@ func (e *completionEngine) Query(ctx context.Context, query string) []queryview.
 		(*cancelPrevious)()
 	}
 
+	if needle, ok := strings.CutPrefix(query, valueSearchPrefix); ok {
+		return searchValues(ctx, needle, e.values())
+	}
 	if query == "" {
 		query = "."
 	}
@@ -154,6 +161,9 @@ func match(word string, rows []queryview.Suggestion) []queryview.Suggestion {
 }
 
 func (e *completionEngine) PipeKeepsTyped(ctx context.Context, typed string, moved bool) bool {
+	if strings.HasPrefix(typed, valueSearchPrefix) {
+		return false
+	}
 	if locateCursor(typed).queryClosers != "" {
 		return true
 	}
