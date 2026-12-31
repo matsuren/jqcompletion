@@ -344,3 +344,49 @@ func TestLoadJsonFile(t *testing.T) {
 		}
 	})
 }
+
+func TestSuggestedPathsFindSpecialKeys(t *testing.T) {
+	tests := []struct {
+		key  string
+		want string
+	}{
+		{"plain_key1", `.outer.plain_key1`},
+		{"team-a", `.outer."team-a"`},
+		{"first name", `.outer."first name"`},
+		{"example.com", `.outer."example.com"`},
+		{"2024", `.outer."2024"`},
+		{"", `.outer.""`},
+		{"名前", `.outer."名前"`},
+		{"R&D", `.outer."R&D"`},
+		{`say "hi"`, `.outer."say \"hi\""`},
+		{`a\(b)`, `.outer."a\\(b)"`},
+		{"items[]", `.outer."items[]"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			data := map[string]interface{}{"outer": map[string]interface{}{tt.key: "found"}}
+			paths, err := GetUnnestedKeys(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{".outer", tt.want}; !reflect.DeepEqual(paths, want) {
+				t.Fatalf("paths: got %q, want %q", paths, want)
+			}
+			gotQuery, got := RobustQueryJsonData(tt.want, data)
+			if gotQuery != tt.want || got != "found" {
+				t.Errorf("got %v from %s, want found from %s", got, gotQuery, tt.want)
+			}
+		})
+	}
+}
+
+func TestRobustQueryFallsBackToQuotedKey(t *testing.T) {
+	data := map[string]interface{}{"example.com": map[string]interface{}{"port": 80}}
+	gotQuery, got := RobustQueryJsonData(`."example.com".wrongkey`, data)
+	if want := `."example.com"`; gotQuery != want {
+		t.Errorf("query: got %s, want %s", gotQuery, want)
+	}
+	if want := data["example.com"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("result: got %v, want %v", got, want)
+	}
+}
