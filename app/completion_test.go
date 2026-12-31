@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/matsuren/jqcompletion/queryview"
 )
 
@@ -73,5 +74,16 @@ func TestCompletionMarksArraysThatAreNotAlwaysThere(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("rows = %v, want %v", got, want)
+	}
+}
+
+func TestTabCompletesWhatIsTyped(t *testing.T) {
+	m := initializeModel()
+	m.SetJsonData(parseJson(t, shop))
+	m.jsonKeyView.SetItems([]queryview.Suggestion{{Query: "."}})
+	m.jsonKeyView, _ = m.jsonKeyView.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("users")})
+	m.jsonKeyView, _ = m.jsonKeyView.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if got := m.jsonKeyView.CurrentQuery(); got != ".users" {
+		t.Errorf("query = %q, want .users", got)
 	}
 }

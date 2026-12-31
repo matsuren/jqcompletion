@@ -15,6 +15,8 @@ type Model struct {
 	queryInput    textinput.Model
 	list          list.Model
 	engine        Engine
+	inputVersion  int
+	listVersion   int
 	comment       string
 	styleForInput lipgloss.Style
 	styleForList  lipgloss.Style
@@ -25,7 +27,10 @@ var mainColor = lipgloss.Color("63")
 type (
 	SelectionChangedMsg string
 	queryRequestMsg     string
-	queryResponseMsg    []Suggestion
+	queryResponseMsg    struct {
+		inputVersion int
+		suggestions  []Suggestion
+	}
 )
 
 const (
@@ -53,15 +58,15 @@ func requestDebouncedQuery(query string) tea.Cmd {
 	})
 }
 
-func performQuery(query string, engine Engine) tea.Cmd {
+func (m Model) performQuery(query string) tea.Cmd {
+	engine, version := m.engine, m.inputVersion
 	if engine == nil {
 		log.Printf("queryview: performQuery is called but engin is not set")
 		return nil
 	}
 	log.Printf("queryview: performQuery with %s", query)
 	return func() tea.Msg {
-		response := engine.Query(query)
-		return queryResponseMsg(response)
+		return queryResponseMsg{inputVersion: version, suggestions: engine.Query(query)}
 	}
 }
 
@@ -86,7 +91,7 @@ func New() Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(textinput.Blink, performQuery(".", m.engine))
+	return tea.Batch(textinput.Blink, m.performQuery("."))
 }
 
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
@@ -122,28 +127,33 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 		case tea.KeyTab:
 			log.Printf("Tab: %#v", msg)
+			m.updateStaleList()
 			selectedItem, ok := m.list.SelectedItem().(item)
 			if !ok {
 				return m, nil
 			}
-			m.queryInput.SetValue(selectedItem.Query)
-			m.queryInput.CursorEnd()
+			m.setQuery(selectedItem.Query)
 			log.Printf("queryview: KeyTab")
-			return m, performQuery(m.queryInput.Value(), m.engine)
+			return m, m.RefreshSuggestions()
 		}
 	case queryRequestMsg:
 		if m.queryInput.Value() == string(msg) {
-			return m, performQuery(m.queryInput.Value(), m.engine)
+			return m, m.RefreshSuggestions()
 		}
 
 	case queryResponseMsg:
-		m.SetItems([]Suggestion(msg))
+		if msg.inputVersion != m.inputVersion {
+			return m, nil
+		}
+		m.listVersion = msg.inputVersion
+		m.SetItems(msg.suggestions)
 		return m, m.selectionChanged()
 	}
 	var cmd tea.Cmd
 	m.queryInput, cmd = m.queryInput.Update(msg)
 	if originalQueryInputValue != m.queryInput.Value() {
 		log.Printf("old value: %s vs new value: %s", originalQueryInputValue, m.queryInput.Value())
+		m.inputVersion++
 		return m, tea.Batch(cmd, requestDebouncedQuery(m.queryInput.Value()))
 	}
 	return m, cmd
@@ -163,6 +173,25 @@ func (m Model) listView() string {
 
 func (m Model) View() string {
 	return lipgloss.JoinVertical(lipgloss.Left, m.queryInputView(), m.listView())
+}
+
+func (m *Model) setQuery(query string) {
+	m.queryInput.SetValue(query)
+	m.queryInput.CursorEnd()
+	m.inputVersion++
+}
+
+// RefreshSuggestions updates the list for the current input without a delay.
+func (m Model) RefreshSuggestions() tea.Cmd {
+	return m.performQuery(m.queryInput.Value())
+}
+
+func (m *Model) updateStaleList() {
+	if m.engine == nil || m.listVersion == m.inputVersion {
+		return
+	}
+	m.SetItems(m.engine.Query(m.queryInput.Value()))
+	m.listVersion = m.inputVersion
 }
 
 func (m *Model) SetItems(items []Suggestion) {
@@ -203,10 +232,6 @@ func (m Model) selectionChanged() tea.Cmd {
 
 func (m Model) CurrentQuery() string {
 	return m.queryInput.Value()
-}
-
-func (m *Model) SetQueryInput(query string) {
-	m.queryInput.SetValue(query)
 }
 
 func (m *Model) SetComment(comment string) {
