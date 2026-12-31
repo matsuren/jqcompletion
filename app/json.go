@@ -185,7 +185,8 @@ func hasIterationError(queryStr string, jsonData interface{}) bool {
 	return false
 }
 
-func QueryJsonData(queryStr string, jsonData interface{}) (interface{}, error) {
+// runQuery returns each result of queryStr as one element.
+func runQuery(queryStr string, jsonData interface{}) ([]interface{}, error) {
 	query, err := gojq.Parse(queryStr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse query: %w", err)
@@ -216,15 +217,45 @@ func QueryJsonData(queryStr string, jsonData interface{}) (interface{}, error) {
 	}
 
 	if len(results) == 0 || (nonNilCount == 0 && !hasError) {
-		return "", fmt.Errorf("empty results")
+		return nil, fmt.Errorf("empty results")
 	}
 	if nonNilCount == 0 && hasError {
-		return "", fmt.Errorf("query produced only errors")
+		return nil, fmt.Errorf("query produced only errors")
+	}
+	return results, nil
+}
+
+// QueryJsonData returns a single result as is, and multiple results as one array.
+func QueryJsonData(queryStr string, jsonData interface{}) (interface{}, error) {
+	results, err := runQuery(queryStr, jsonData)
+	if err != nil {
+		return nil, err
 	}
 	if len(results) == 1 {
 		return results[0], nil
 	}
 	return results, nil
+}
+
+// historyQuery returns a jq query that gives the output of queryStr as one value.
+// It fails if queryStr causes any error, because jq stops at the first one.
+func historyQuery(queryStr string, jsonData interface{}) (string, error) {
+	if hasIterationError(queryStr, jsonData) {
+		return "", fmt.Errorf("query has errors: %s", queryStr)
+	}
+	results, err := runQuery(queryStr, jsonData)
+	if err != nil {
+		return "", err
+	}
+	query, err := gojq.Parse(queryStr)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse query: %w", err)
+	}
+	// String leaves out comments, which would hide the text that follows the query
+	if len(results) == 1 {
+		return query.String(), nil
+	}
+	return "[" + query.String() + "]", nil
 }
 
 func RobustQueryJsonData(queryStr string, jsonData interface{}) (string, interface{}) {
