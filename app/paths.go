@@ -12,15 +12,19 @@ import (
 type pathNode struct {
 	fields            map[string]*pathNode
 	element           *pathNode
-	isArray           bool
+	kinds             kind
+	count, objects    int
 	shortest, longest int
 }
 
 func (n *pathNode) add(v interface{}) {
+	isFirstArray := n.kinds&kindArray == 0
+	n.kinds |= kindOf(v)
+	n.count++
 	switch v := v.(type) {
 	case []interface{}:
-		if !n.isArray {
-			n.isArray, n.shortest, n.longest = true, len(v), len(v)
+		if isFirstArray {
+			n.shortest, n.longest = len(v), len(v)
 		}
 		n.shortest, n.longest = min(n.shortest, len(v)), max(n.longest, len(v))
 		if n.element == nil && len(v) > 0 {
@@ -30,6 +34,7 @@ func (n *pathNode) add(v interface{}) {
 			n.element.add(item)
 		}
 	case map[string]interface{}:
+		n.objects++
 		if n.fields == nil {
 			n.fields = map[string]*pathNode{}
 		}
@@ -44,7 +49,7 @@ func (n *pathNode) add(v interface{}) {
 
 func (n *pathNode) lengthHint() string {
 	switch {
-	case !n.isArray:
+	case n.kinds&kindArray == 0:
 		return ""
 	case n.shortest == n.longest:
 		return fmt.Sprintf("[%d]", n.longest)
