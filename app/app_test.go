@@ -200,3 +200,24 @@ func TestCtrlSRefusesQueryWithErrors(t *testing.T) {
 		t.Errorf("the view does not show %q", want)
 	}
 }
+
+func TestMouseWorksAfterCtrlS(t *testing.T) {
+	const enableMouse = "\x1b[?1002h"
+	t.Setenv("EDITOR", "true")
+	m := initializeModel()
+	m.SetJsonData([]interface{}{1.0, 2.0})
+	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(100, 40))
+	time.Sleep(100 * time.Millisecond)
+	tm.Send(tea.KeyMsg{Type: tea.KeyCtrlS})
+	time.Sleep(300 * time.Millisecond)
+	if err := tm.Quit(); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(tm.FinalOutput(t, teatest.WithFinalTimeout(time.Second)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(output), enableMouse) {
+		t.Error("the app does not enable the mouse again after the editor closes")
+	}
+}

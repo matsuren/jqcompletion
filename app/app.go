@@ -106,9 +106,11 @@ func readOnlyFileExecTeaCmd(jsonData interface{}) tea.Cmd {
 	cmd := editorFileExecCmd(jsonPath, true)
 
 	// Open editor
-	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+	openEditor := tea.ExecProcess(cmd, func(err error) tea.Msg {
 		return editorFinishedMsg{tempJsonPath: jsonPath, err: err}
 	})
+	// Bubble Tea turns the mouse off for the editor and does not turn it on again
+	return tea.Sequence(openEditor, tea.EnableMouseCellMotion)
 }
 
 func (m model) UpdateJsonOutputViewByQuery(query string) model {
