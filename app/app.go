@@ -45,20 +45,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		log.Printf("app: KeyMsg: %#v", msg)
 		switch msg.Type {
 		case tea.KeyEnter:
-			query := m.jsonKeyView.CurrentQuery()
-			if strings.HasPrefix(query, valueSearchPrefix) {
-				// The input is not a jq query, so use the highlighted row
-				var cmd tea.Cmd
-				m.jsonKeyView, cmd = m.jsonKeyView.Update(tea.KeyMsg{Type: tea.KeyTab})
-				return m, cmd
+			if m.isValueSearch() {
+				return m.acceptValue()
 			}
-			m = m.UpdateJsonOutputViewByQuery(query)
+			m = m.UpdateJsonOutputViewByQuery(m.jsonKeyView.CurrentQuery())
 			return m, nil
 		case tea.KeyRunes:
 			if string(msg.Runes) == "|" && !msg.Paste && m.jsonKeyView.AcceptRow(" | ", m.engine.PipeKeepsTyped) {
 				return m, m.jsonKeyView.RefreshSuggestions()
 			}
 		case tea.KeyCtrlS:
+			isValue := false
+			if m.isValueSearch() {
+				m, _ = m.acceptValue()
+				isValue = !m.isValueSearch()
+				if isValue && m.queryEval != m.jsonKeyView.CurrentQuery() {
+					m.jsonKeyView.SetComment("Not saved: the query has no result")
+					return m, nil
+				}
+			}
 			// Reload based on current query
 			if m.queryEval != "." {
 				query, err := historyQuery(m.queryEval, m.rawJsonData)
@@ -67,6 +72,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 				m.queryHist += query + "|"
+			}
+			if isValue {
+				// The new data is the result of the search
+				m.jsonKeyView.SetQuery("")
 			}
 			return m, readOnlyFileExecTeaCmd(m.jsonOutputView.GetJsonData())
 		}
@@ -80,6 +89,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			panic(err)
 		}
 		m.SetJsonData(jsonData)
+		m.queryEval = "."
+		if m.isValueSearch() {
+			return m, m.jsonKeyView.RefreshSuggestions()
+		}
 		return m, m.Init()
 	}
 
@@ -91,6 +104,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmds = append(cmds, cmd)
 
 	return m, tea.Batch(cmds...)
+}
+
+func (m model) isValueSearch() bool {
+	return strings.HasPrefix(m.jsonKeyView.CurrentQuery(), valueSearchPrefix)
+}
+
+// acceptValue replaces a value search, which is not a jq query, with the highlighted row.
+// It keeps the search if there is no row.
+func (m model) acceptValue() (model, tea.Cmd) {
+	var cmd tea.Cmd
+	m.jsonKeyView, cmd = m.jsonKeyView.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if !m.isValueSearch() {
+		m = m.UpdateJsonOutputViewByQuery(m.jsonKeyView.CurrentQuery())
+	}
+	return m, cmd
 }
 
 func readOnlyFileExecTeaCmd(jsonData interface{}) tea.Cmd {

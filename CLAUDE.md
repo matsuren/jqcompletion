@@ -47,7 +47,7 @@ This is a [Bubbletea](https://github.com/charmbracelet/bubbletea) TUI app (Elm a
   - `editor.go`: Editor integration using `$EDITOR` (default: vim). Handles temp file creation, file copy/load/save.
 
 - **`queryview/`** — Left panel: text input with debounced fuzzy completion list
-  - Defines the `Engine` interface (`Query(context.Context, string) []Suggestion`) for pluggable search backends.
+  - Defines the `Engine` interface (`Query(context.Context, string) ([]Suggestion, error)`) for pluggable search backends.
   - Debounces typing by 100ms before issuing `queryRequestMsg` → `queryResponseMsg` cycle.
   - Emits `SelectionChangedMsg` when the list selection changes (on nav or new results).
 

@@ -2,8 +2,10 @@ package queryview
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/list"
@@ -17,6 +19,7 @@ type Model struct {
 	queryInput    textinput.Model
 	list          list.Model
 	engine        Engine
+	cancelLatest  *atomic.Pointer[context.CancelFunc] // ends the latest search
 	inputVersion  int
 	listVersion   int
 	comment       string
@@ -46,13 +49,22 @@ type Suggestion struct {
 	Hint  string
 }
 
-// Engine finds the suggestions for a query. Query runs on a goroutine.
+// Engine finds the suggestions for a query. Query runs on a goroutine. It returns the error of the
+// context if it stopped before it was complete.
 type Engine interface {
-	Query(context.Context, string) []Suggestion
+	Query(context.Context, string) ([]Suggestion, error)
 }
 
 func (m *Model) SetEngine(engine Engine) {
 	m.engine = engine
+	m.replaceLatestSearch(nil)
+	m.inputVersion++ // the list is from the old engine
+}
+
+func (m Model) replaceLatestSearch(cancel *context.CancelFunc) {
+	if cancelPrevious := m.cancelLatest.Swap(cancel); cancelPrevious != nil {
+		(*cancelPrevious)()
+	}
 }
 
 func requestDebouncedQuery(query string) tea.Cmd {
@@ -68,8 +80,16 @@ func (m Model) performQuery(query string) tea.Cmd {
 		return nil
 	}
 	log.Printf("queryview: performQuery with %s", query)
+	// Commands can start in any order, so replace the previous search here
+	ctx, cancel := context.WithCancel(context.Background())
+	m.replaceLatestSearch(&cancel)
 	return func() tea.Msg {
-		return queryResponseMsg{inputVersion: version, suggestions: engine.Query(context.Background(), query)}
+		defer cancel()
+		suggestions, err := engine.Query(ctx, query)
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return queryResponseMsg{inputVersion: version, suggestions: suggestions}
 	}
 }
 
@@ -82,8 +102,9 @@ func New() Model {
 	l := newList(20, 30)
 
 	return Model{
-		queryInput: ti,
-		list:       l,
+		queryInput:   ti,
+		list:         l,
+		cancelLatest: &atomic.Pointer[context.CancelFunc]{},
 		styleForInput: lipgloss.NewStyle().
 			Padding(0, 0).
 			Border(lipgloss.NormalBorder()),
@@ -134,12 +155,14 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			log.Printf("Tab: %#v", msg)
 			ctx, cancel := context.WithTimeout(context.Background(), keyPressLimit)
 			defer cancel()
-			m.updateStaleList(ctx)
+			if !m.updateStaleList(ctx) {
+				return m, m.RefreshSuggestions()
+			}
 			selectedItem, ok := m.list.SelectedItem().(item)
 			if !ok {
 				return m, nil
 			}
-			m.setQuery(selectedItem.Query)
+			m.SetQuery(selectedItem.Query)
 			log.Printf("queryview: KeyTab")
 			return m, m.RefreshSuggestions()
 		}
@@ -182,7 +205,8 @@ func (m Model) View() string {
 	return lipgloss.JoinVertical(lipgloss.Left, m.queryInputView(), m.listView())
 }
 
-func (m *Model) setQuery(query string) {
+// SetQuery replaces the input. It does not update the list.
+func (m *Model) SetQuery(query string) {
 	m.queryInput.SetValue(query)
 	m.queryInput.CursorEnd()
 	m.inputVersion++
@@ -193,12 +217,19 @@ func (m Model) RefreshSuggestions() tea.Cmd {
 	return m.performQuery(m.queryInput.Value())
 }
 
-func (m *Model) updateStaleList(ctx context.Context) {
+// updateStaleList reports whether the list is for the current input. It is not if ctx ends too early.
+func (m *Model) updateStaleList(ctx context.Context) bool {
 	if m.engine == nil || m.listVersion == m.inputVersion {
-		return
+		return true
 	}
-	m.SetItems(m.engine.Query(ctx, m.queryInput.Value()))
+	m.replaceLatestSearch(nil)
+	suggestions, err := m.engine.Query(ctx, m.queryInput.Value())
+	if err != nil {
+		return false
+	}
+	m.SetItems(suggestions)
 	m.listVersion = m.inputVersion
+	return true
 }
 
 // AcceptRow replaces the input with the highlighted row and suffix. It reports whether it did.
@@ -215,12 +246,12 @@ func (m *Model) AcceptRow(suffix string, keepsTyped func(ctx context.Context, ty
 	if keepsTyped(ctx, typed, moved) {
 		return false
 	}
-	m.updateStaleList(ctx)
+	isCurrent := m.updateStaleList(ctx)
 	row := m.SelectedValue()
-	if row == "" || strings.HasSuffix(row, "(") {
+	if !isCurrent || row == "" || strings.HasSuffix(row, "(") {
 		return false
 	}
-	m.setQuery(row + suffix)
+	m.SetQuery(row + suffix)
 	return true
 }
 

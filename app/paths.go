@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itchyny/gojq"
 	"github.com/matsuren/jqcompletion/queryview"
 )
 
@@ -78,8 +77,7 @@ func fieldAccess(key string) string {
 	if bareKey.MatchString(key) {
 		return "." + key
 	}
-	quoted, _ := gojq.Marshal(key) // never fails for a string
-	return "." + string(quoted)
+	return "." + literal(key)
 }
 
 func listPaths(values []interface{}) []queryview.Suggestion {

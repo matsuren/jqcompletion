@@ -13,13 +13,13 @@ import (
 
 type MockEngine struct{}
 
-func (e MockEngine) Query(_ context.Context, query string) []queryview.Suggestion {
+func (e MockEngine) Query(_ context.Context, query string) ([]queryview.Suggestion, error) {
 	list := make([]queryview.Suggestion, 0, len(query))
 	list = append(list, queryview.Suggestion{Query: "default 1", Hint: "[1]"})
 	for i := 0; i < len(query); i++ {
 		list = append(list, queryview.Suggestion{Query: query[:i+1]})
 	}
-	return list
+	return list, nil
 }
 
 func initModelWithMockEngine() model {
