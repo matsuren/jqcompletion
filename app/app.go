@@ -48,7 +48,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyCtrlS:
 			// Reload based on current query
 			if m.queryEval != "." {
-				m.queryHist += m.queryEval + "|"
+				query, err := historyQuery(m.queryEval, m.rawJsonData)
+				if err != nil {
+					m.jsonKeyView.SetComment("Not saved: add ? to skip errors")
+					return m, nil
+				}
+				m.queryHist += query + "|"
 			}
 			return m, readOnlyFileExecTeaCmd(m.jsonOutputView.GetJsonData())
 		}

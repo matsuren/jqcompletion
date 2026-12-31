@@ -255,6 +255,50 @@ func TestAddTryOperators(t *testing.T) {
 	}
 }
 
+func TestHistoryQuery(t *testing.T) {
+	const input = `[{"items": [{"id": 1}]}, {"x": 1}, {"items": [{"id": 3}]}]`
+	tests := []struct {
+		name  string
+		query string
+		want  string // empty if the query must be refused
+	}{
+		{"multiple results", ".[].x", "[.[].x]"},
+		{"single result", ".[1].x", ".[1].x"},
+		{"errors are skipped by the query", ".[].items[]?.id", "[.[].items[]?.id]"},
+		{"error is caught by the query", `.[] | try .items[] catch "none"`, `[.[] | try .items[] catch "none"]`},
+		{"comment with multiple results", ".[1:][] # rest", "[.[1:][]]"},
+		{"comment with single result", ".[1] # second", ".[1]"},
+		{"error in a path", ".[].items[].id", ""},
+		{"error in brackets", ".[] | [.items[].id]", ""},
+		{"error in a function", ".[] | select(.items[].id > 0)", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var data interface{}
+			if err := json.Unmarshal([]byte(input), &data); err != nil {
+				t.Fatal(err)
+			}
+			got, err := historyQuery(tt.query, data)
+			if tt.want == "" {
+				if err == nil {
+					t.Fatalf("got %s, want an error", got)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("got %s (err %v), want %s", got, err, tt.want)
+			}
+			displayed, err := QueryJsonData(tt.query, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if again, err := QueryJsonData(got+"|.", data); err != nil || !reflect.DeepEqual(again, displayed) {
+				t.Errorf("%s|. gives %v (err %v), want %v", got, again, err, displayed)
+			}
+		})
+	}
+}
+
 func TestQueryJsonData_HeterogeneousArray(t *testing.T) {
 	// Simulates slurped JSONL where some objects lack a key with nested arrays
 	data := []interface{}{
