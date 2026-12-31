@@ -26,8 +26,8 @@ type Model struct {
 	viewport viewport.Model
 	style    lipgloss.Style
 	jsonData interface{}
-	jsonText string
-	rows     []int // the first row of each line of jsonText, and the number of rows
+	text     string
+	rows     []int // the first row of each line of text, and the number of rows
 	place    place
 	title    string
 }
@@ -68,15 +68,19 @@ func (m *Model) SetJsonData(jsonData interface{}) error {
 		return fmt.Errorf("json.MarshalIndent failed: %w", err)
 	}
 	log.Println("Start SetContent")
-	m.jsonText = string(resultBytes)
-	m.wrapText()
-	m.viewport.GotoTop()
-	m.place = place{}
+	m.ShowText(string(resultBytes))
 	log.Println("Done SetJsonDataInView")
 
 	// Save jsonData for getter
 	m.jsonData = jsonData
 	return nil
+}
+
+func (m *Model) ShowText(text string) {
+	m.text = text
+	m.wrapText()
+	m.viewport.GotoTop()
+	m.place = place{}
 }
 
 // wrapText splits the lines that are wider than the viewport. The viewport wraps such lines too, but
@@ -85,7 +89,7 @@ func (m *Model) wrapText() {
 	width := m.viewport.Width
 	var rows []string
 	m.rows = nil
-	for _, line := range strings.Split(m.jsonText, "\n") {
+	for _, line := range strings.Split(m.text, "\n") {
 		m.rows = append(m.rows, len(rows))
 		if len(line) <= width {
 			rows = append(rows, line)
@@ -112,7 +116,7 @@ func (m *Model) rememberPlace() {
 }
 
 func (m *Model) restorePlace() {
-	if len(m.rows) == 0 || m.jsonText == "" {
+	if len(m.rows) == 0 || m.text == "" {
 		return
 	}
 	height := m.rows[m.place.line+1] - m.rows[m.place.line]

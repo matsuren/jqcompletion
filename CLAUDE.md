@@ -37,13 +37,14 @@ This is a [Bubbletea](https://github.com/charmbracelet/bubbletea) TUI app (Elm a
 
 - **`app/` (package `main`)** — Top-level bubbletea model and entry point
   - `main.go`: CLI arg parsing, optional editor launch (when no file given), bubbletea `Program` setup. On exit, prints the final jq query.
-  - `app.go`: Root `model` struct composing `queryview.Model` and `jsonview.Model`. Handles `WindowSizeMsg` (splits width 50/50), `SelectionChangedMsg` (updates JSON output on list nav), `KeyEnter` (evaluates current query), `KeyCtrlS` (saves query to history and opens result read-only in `$EDITOR`).
+  - `app.go`: Root `model` struct composing `queryview.Model` and `jsonview.Model`. Handles `WindowSizeMsg` (splits width 50/50), `SelectionChangedMsg` (updates JSON output on list nav), `KeyEnter` (evaluates current query), `KeyCtrlT` (switches the output between JSON and key tree), `KeyCtrlS` (saves query to history and opens result read-only in `$EDITOR`).
   - `json.go`: jq query execution via `gojq` (`runQuery`, `RobustQueryJsonData`). `RobustQueryJsonData` falls back to progressively shorter prefix queries, cut at `.` or `|`, if the exact query fails.
   - `completion.go`: `completionEngine` (implements `queryview.Engine` using `sahilm/fuzzy`) suggests paths and builtins for the last stage of a query. `locateCursor` finds that stage and the query that feeds it. `Query` runs on a goroutine and shares the JSON data with the output, so nothing may write to that data.
   - `builtin.go`: The table of jq builtins that completion offers, with the input types they accept and what their argument receives. Add a builtin here.
   - `paths.go`: `listPaths` enumerates all paths in the data, with array lengths as hints.
   - `values.go`: `searchValues` finds values for a query that starts with `/`. Each row is a jq query that selects the array items with the value. `listValues` collects the values once, on the first search.
   - `title.go`: The text above the output (type and size).
+  - `tree.go`: `keyTree` draws the keys and types of the output. It uses the same `pathNode` as `listPaths`.
   - `editor.go`: Editor integration using `$EDITOR` (default: vim). Handles temp file creation, file copy/load/save.
 
 - **`queryview/`** — Left panel: text input with debounced fuzzy completion list

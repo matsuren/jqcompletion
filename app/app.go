@@ -18,6 +18,8 @@ type model struct {
 	jsonOutputView jsonview.Model
 	engine         *completionEngine
 	rawJsonData    interface{}
+	outputCount    int
+	showsKeyTree   bool
 	queryEval      string
 	queryHist      string
 	isSlurp        bool
@@ -54,6 +56,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if string(msg.Runes) == "|" && !msg.Paste && m.jsonKeyView.AcceptRow(" | ", m.engine.PipeKeepsTyped) {
 				return m, m.jsonKeyView.RefreshSuggestions()
 			}
+		case tea.KeyCtrlT:
+			m.showsKeyTree = !m.showsKeyTree
+			m.drawOutput(m.jsonOutputView.GetJsonData())
+			return m, nil
 		case tea.KeyCtrlS:
 			isValue := false
 			if m.isValueSearch() {
@@ -153,13 +159,29 @@ func (m model) showOutput(evaluated string, jsonData interface{}, count int) mod
 		return m
 	}
 	m.queryEval = evaluated
+	m.setOutput(jsonData, count)
+	m.jsonKeyView.SetComment(m.queryHist + m.queryEval)
+	return m
+}
+
+func (m *model) setOutput(jsonData interface{}, count int) {
+	m.outputCount = count
+	m.drawOutput(jsonData)
+	m.jsonOutputView.SetTitle(outputTitle(jsonData, count))
+}
+
+func (m *model) drawOutput(jsonData interface{}) {
 	err := m.jsonOutputView.SetJsonData(jsonData)
 	if err != nil {
 		panic(err)
 	}
-	m.jsonOutputView.SetTitle(outputTitle(jsonData, count))
-	m.jsonKeyView.SetComment(m.queryHist + m.queryEval)
-	return m
+	if m.showsKeyTree {
+		values := []interface{}{jsonData}
+		if m.outputCount > 1 {
+			values = jsonData.([]interface{})
+		}
+		m.jsonOutputView.ShowText(keyTree(values))
+	}
 }
 
 func (m model) View() string {
@@ -184,9 +206,5 @@ func (m *model) SetJsonData(jsonData interface{}) {
 	m.jsonKeyView.SetEngine(m.engine)
 
 	// Output view
-	err := m.jsonOutputView.SetJsonData(m.rawJsonData)
-	if err != nil {
-		panic(err)
-	}
-	m.jsonOutputView.SetTitle(outputTitle(m.rawJsonData, 1))
+	m.setOutput(m.rawJsonData, 1)
 }

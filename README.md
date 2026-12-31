@@ -42,6 +42,7 @@ UI Keybindings
 - Enter: Evaluate query. In a value search, accept the highlighted suggestion.
 - `/`: Search by value instead of key
 - PgUp/PgDn: Scroll the output
+- Ctrl+t: Switch the output between the JSON and its key tree
 
 ### Builtins and lengths
 
@@ -56,6 +57,23 @@ Completion offers `length`, `keys`, `map`, `select`, `sort_by`, `unique`, and `t
 | `users\|sort_` Tab `age` Tab | `.users \| sort_by(.age)` |
 
 If the file has a top-level key with the name of a builtin, such as `keys`, the bare name means the key. Type `. | keys` to use the builtin.
+
+### Key tree
+
+Ctrl+t shows the structure of the output without its values. The query does not change. For `data/sample.json`:
+
+```
+├ details  [3]
+│ ├ color  string
+│ └ size?  string
+├ results  [2]
+│ ├ level    string
+│ └ message  string
+├ tag      string
+└ version  number
+```
+
+All items of an array share one branch. `size?` means that some items do not have the key. `number | null` means that the type differs.
 
 ### Search by value
 
