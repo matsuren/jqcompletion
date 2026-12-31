@@ -3,10 +3,14 @@ package main
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/matsuren/jqcompletion/queryview"
 	"github.com/sahilm/fuzzy"
 )
+
+// Some queries, such as "repeat(1)", never end. This limit stops them.
+const outputLimit = 10 * time.Second
 
 type completionEngine struct {
 	paths []queryview.Suggestion

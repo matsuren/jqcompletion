@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -82,7 +83,7 @@ func TestRobustQueryJsonData(t *testing.T) {
 		query: ".user",
 	}
 
-	gotQuery, got, _ := RobustQueryJsonData(".user.wrongkey", input)
+	gotQuery, got, _ := RobustQueryJsonData(context.Background(), ".user.wrongkey", input)
 	if !reflect.DeepEqual(got, want.result) {
 		t.Errorf("Got %v, want %v", got, want)
 	}
@@ -129,7 +130,7 @@ func TestRobustQueryJsonData2(t *testing.T) {
 		query: ".results[]",
 	}
 
-	gotQuery, got, _ := RobustQueryJsonData(inputQuery, data)
+	gotQuery, got, _ := RobustQueryJsonData(context.Background(), inputQuery, data)
 	if !reflect.DeepEqual(gotQuery, want.query) {
 		t.Errorf("Got %v, want %v", gotQuery, want.query)
 	}
@@ -170,7 +171,7 @@ func TestRobustQueryJsonData3(t *testing.T) {
 		query: ".details[].size",
 	}
 
-	gotQuery, got, _ := RobustQueryJsonData(inputQuery, data)
+	gotQuery, got, _ := RobustQueryJsonData(context.Background(), inputQuery, data)
 	if !reflect.DeepEqual(gotQuery, want.query) {
 		t.Errorf("Got %v, want %v", gotQuery, want.query)
 	}
@@ -338,7 +339,7 @@ func TestSuggestedPathsFindSpecialKeys(t *testing.T) {
 			if want := []string{".", ".outer", tt.want}; !reflect.DeepEqual(paths, want) {
 				t.Fatalf("paths: got %q, want %q", paths, want)
 			}
-			gotQuery, got, _ := RobustQueryJsonData(tt.want, data)
+			gotQuery, got, _ := RobustQueryJsonData(context.Background(), tt.want, data)
 			if gotQuery != tt.want || got != "found" {
 				t.Errorf("got %v from %s, want found from %s", got, gotQuery, tt.want)
 			}
@@ -348,7 +349,7 @@ func TestSuggestedPathsFindSpecialKeys(t *testing.T) {
 
 func TestRobustQueryFallsBackToQuotedKey(t *testing.T) {
 	data := map[string]interface{}{"example.com": map[string]interface{}{"port": 80}}
-	gotQuery, got, _ := RobustQueryJsonData(`."example.com".wrongkey`, data)
+	gotQuery, got, _ := RobustQueryJsonData(context.Background(), `."example.com".wrongkey`, data)
 	if want := `."example.com"`; gotQuery != want {
 		t.Errorf("query: got %s, want %s", gotQuery, want)
 	}

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log"
 	"os"
 
@@ -98,9 +100,17 @@ func readOnlyFileExecTeaCmd(jsonData interface{}) tea.Cmd {
 }
 
 func (m model) UpdateJsonOutputViewByQuery(query string) model {
-	var jsonData interface{}
-	var count int
-	m.queryEval, jsonData, count = RobustQueryJsonData(query, m.rawJsonData)
+	ctx, cancel := context.WithTimeout(context.Background(), outputLimit)
+	defer cancel()
+	return m.showOutput(RobustQueryJsonData(ctx, query, m.rawJsonData))
+}
+
+func (m model) showOutput(evaluated string, jsonData interface{}, count int) model {
+	if count == 0 {
+		m.jsonOutputView.SetTitle(fmt.Sprint(jsonData))
+		return m
+	}
+	m.queryEval = evaluated
 	err := m.jsonOutputView.SetJsonData(jsonData)
 	if err != nil {
 		panic(err)

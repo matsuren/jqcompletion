@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/matsuren/jqcompletion/queryview"
@@ -74,6 +76,69 @@ func TestCompletionMarksArraysThatAreNotAlwaysThere(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("rows = %v, want %v", got, want)
+	}
+}
+
+func TestRobustQueryFallsBack(t *testing.T) {
+	data := parseJson(t, `{"user": {"name": "John"}, "type": "invoice", "list": [{"id": 1}]}`)
+	tests := []struct{ typed, want string }{
+		{"user.name", ".user.name"},
+		{".user | lenght", ".user"},
+		{".user | .name.wrongkey", ".user | .name"},
+		{".user | map(", ".user"},
+		{"type", ".type"},
+		{"length", "length"},
+		{"[.user | length]", "[.user | length]"},
+		{"nomatch", "."},
+		{"type | length", ".type | length"},
+		{"keys | length", "keys | length"},
+		{"list[].id", ".list[].id"},
+	}
+	for _, tt := range tests {
+		if got, _, _ := RobustQueryJsonData(context.Background(), tt.typed, data); got != tt.want {
+			t.Errorf("evaluated %q for %q, want %q", got, tt.typed, tt.want)
+		}
+	}
+}
+
+func TestRobustQueryAddsDotForArrayFile(t *testing.T) {
+	got, _, count := RobustQueryJsonData(context.Background(), "[].id", parseJson(t, `[{"id": 1}, {"id": 2}]`))
+	if got != ".[].id" || count != 2 {
+		t.Errorf("evaluated %q with %d results, want .[].id with 2", got, count)
+	}
+}
+
+func TestNumbersOutsideJson(t *testing.T) {
+	tests := []struct{ query, want string }{
+		{"[nan]", "[\n  null\n]"},
+		{"infinite", "1.7976931348623157e+308"},
+		{".n | log", "-1.7976931348623157e+308"},
+	}
+	for _, tt := range tests {
+		m := initializeModel()
+		m.SetJsonData(parseJson(t, `{"n": 0}`))
+		m = m.UpdateJsonOutputViewByQuery(tt.query)
+		if got := jsonDataToStrings(m.jsonOutputView.GetJsonData()); got != tt.want {
+			t.Errorf("output of %q = %s, want %s", tt.query, got, tt.want)
+		}
+	}
+}
+
+func TestRobustQueryStopsAtDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	evaluated, output, _ := RobustQueryJsonData(ctx, "until(false; .)", parseJson(t, shop))
+	if evaluated != "" || output != "ERROR: The query takes too long" {
+		t.Errorf("got %q, %v", evaluated, output)
+	}
+}
+
+func TestFailedQueryKeepsLastOutput(t *testing.T) {
+	m := initializeModel()
+	m.SetJsonData(parseJson(t, shop))
+	m = m.UpdateJsonOutputViewByQuery(".store").showOutput("", "ERROR: The query takes too long", 0)
+	if m.queryEval != ".store" || m.jsonOutputView.GetJsonData() != "north" {
+		t.Errorf("query = %q, output = %v, want .store and north", m.queryEval, m.jsonOutputView.GetJsonData())
 	}
 }
 

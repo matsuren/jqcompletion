@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 )
 
@@ -25,7 +26,7 @@ func TestOutputTitle(t *testing.T) {
 		{".open", "boolean"},
 	}
 	for _, tt := range tests {
-		_, output, count := RobustQueryJsonData(tt.query, data)
+		_, output, count := RobustQueryJsonData(context.Background(), tt.query, data)
 		if got := outputTitle(output, count); got != tt.want {
 			t.Errorf("title of %q = %q, want %q", tt.query, got, tt.want)
 		}
