@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -45,6 +46,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.Type {
 		case tea.KeyEnter:
 			query := m.jsonKeyView.CurrentQuery()
+			if strings.HasPrefix(query, valueSearchPrefix) {
+				// The input is not a jq query, so use the highlighted row
+				var cmd tea.Cmd
+				m.jsonKeyView, cmd = m.jsonKeyView.Update(tea.KeyMsg{Type: tea.KeyTab})
+				return m, cmd
+			}
 			m = m.UpdateJsonOutputViewByQuery(query)
 			return m, nil
 		case tea.KeyRunes:

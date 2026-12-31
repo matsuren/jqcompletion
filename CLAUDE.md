@@ -42,6 +42,7 @@ This is a [Bubbletea](https://github.com/charmbracelet/bubbletea) TUI app (Elm a
   - `completion.go`: `completionEngine` (implements `queryview.Engine` using `sahilm/fuzzy`) suggests paths and builtins for the last stage of a query. `locateCursor` finds that stage and the query that feeds it. `Query` runs on a goroutine and shares the JSON data with the output, so nothing may write to that data.
   - `builtin.go`: The table of jq builtins that completion offers, with the input types they accept and what their argument receives. Add a builtin here.
   - `paths.go`: `listPaths` enumerates all paths in the data, with array lengths as hints.
+  - `values.go`: `searchValues` finds values for a query that starts with `/`. Each row is a jq query that selects the array items with the value. `listValues` collects the values once, on the first search.
   - `title.go`: The text above the output (type and size).
   - `editor.go`: Editor integration using `$EDITOR` (default: vim). Handles temp file creation, file copy/load/save.
 
@@ -59,7 +60,7 @@ This is a [Bubbletea](https://github.com/charmbracelet/bubbletea) TUI app (Elm a
 1. User types in `queryview` input → debounced `queryRequestMsg` → `completionEngine.Query()` (fuzzy match over paths and builtins) → list updated.
 2. User navigates list → `SelectionChangedMsg` → `app` calls `RobustQueryJsonData` → `jsonview` displays result.
 3. User types `|` → `queryview.AcceptRow` replaces the input with the highlighted row, unless `completionEngine.PipeKeepsTyped` says that the typed query already works.
-4. User presses Enter → uses raw text input value as jq query.
+4. User presses Enter → uses raw text input value as jq query. In a value search (`/text`), Enter accepts the highlighted row, because the input is not jq.
 5. User presses Ctrl+S → appends current query to history, saves filtered JSON to temp file, opens in `$EDITOR` (read-only for vim/nvim).
 
 ## Git

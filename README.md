@@ -39,7 +39,8 @@ UI Keybindings
 - Ctrl+p/n: Suggestions up/down
 - Tab: Sync selected suggestion to Query
 - `|`: Accept the highlighted suggestion and start the next stage. If your query already gives a result and you did not move the highlight, `|` is typed as usual.
-- Enter: Evaluate query
+- Enter: Evaluate query. In a value search, accept the highlighted suggestion.
+- `/`: Search by value instead of key
 - PgUp/PgDn: Scroll the output
 
 ### Builtins and lengths
@@ -55,6 +56,17 @@ Completion offers `length`, `keys`, `map`, `select`, `sort_by`, `unique`, and `t
 | `users\|sort_` Tab `age` Tab | `.users \| sort_by(.age)` |
 
 If the file has a top-level key with the name of a builtin, such as `keys`, the bare name means the key. Type `. | keys` to use the builtin.
+
+### Search by value
+
+Type `/` and a part of the value. Each suggestion is a query that selects the array items with that value.
+
+| You type | You get |
+| --- | --- |
+| `/tokyo` | `.users[] \| select(.city == "Tokyo")` |
+| `/tokyo\|name` Tab | `.users[] \| select(.city == "Tokyo") \| .name` |
+
+The search ignores case and does not find `null`. It shows up to 500 suggestions, with whole matches first. For a text longer than 60 characters, the query checks only the part that you typed, such as `contains("timeout")`.
 
 ## Inspiration
 
