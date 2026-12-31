@@ -1,19 +1,24 @@
 package queryview
 
 import (
+	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type Model struct {
 	queryInput    textinput.Model
 	list          list.Model
 	engine        Engine
+	inputVersion  int
+	listVersion   int
 	comment       string
 	styleForInput lipgloss.Style
 	styleForList  lipgloss.Style
@@ -24,15 +29,26 @@ var mainColor = lipgloss.Color("63")
 type (
 	SelectionChangedMsg string
 	queryRequestMsg     string
-	queryResponseMsg    []string
+	queryResponseMsg    struct {
+		inputVersion int
+		suggestions  []Suggestion
+	}
 )
 
 const (
 	debounceDuration = 100 * time.Millisecond
+	keyPressLimit    = 200 * time.Millisecond
 )
 
+// Suggestion is a list row. Hint is shown after Query and is not part of it.
+type Suggestion struct {
+	Query string
+	Hint  string
+}
+
+// Engine finds the suggestions for a query. Query runs on a goroutine.
 type Engine interface {
-	Query(string) []string
+	Query(context.Context, string) []Suggestion
 }
 
 func (m *Model) SetEngine(engine Engine) {
@@ -45,15 +61,15 @@ func requestDebouncedQuery(query string) tea.Cmd {
 	})
 }
 
-func performQuery(query string, engine Engine) tea.Cmd {
+func (m Model) performQuery(query string) tea.Cmd {
+	engine, version := m.engine, m.inputVersion
 	if engine == nil {
 		log.Printf("queryview: performQuery is called but engin is not set")
 		return nil
 	}
 	log.Printf("queryview: performQuery with %s", query)
 	return func() tea.Msg {
-		response := engine.Query(query)
-		return queryResponseMsg(response)
+		return queryResponseMsg{inputVersion: version, suggestions: engine.Query(context.Background(), query)}
 	}
 }
 
@@ -78,7 +94,7 @@ func New() Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(textinput.Blink, performQuery(".", m.engine))
+	return tea.Batch(textinput.Blink, m.performQuery("."))
 }
 
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
@@ -114,28 +130,35 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 		case tea.KeyTab:
 			log.Printf("Tab: %#v", msg)
+			ctx, cancel := context.WithTimeout(context.Background(), keyPressLimit)
+			defer cancel()
+			m.updateStaleList(ctx)
 			selectedItem, ok := m.list.SelectedItem().(item)
 			if !ok {
 				return m, nil
 			}
-			m.queryInput.SetValue(string(selectedItem))
-			m.queryInput.CursorEnd()
+			m.setQuery(selectedItem.Query)
 			log.Printf("queryview: KeyTab")
-			return m, performQuery(m.queryInput.Value(), m.engine)
+			return m, m.RefreshSuggestions()
 		}
 	case queryRequestMsg:
 		if m.queryInput.Value() == string(msg) {
-			return m, performQuery(m.queryInput.Value(), m.engine)
+			return m, m.RefreshSuggestions()
 		}
 
 	case queryResponseMsg:
-		m.SetItems([]string(msg))
+		if msg.inputVersion != m.inputVersion {
+			return m, nil
+		}
+		m.listVersion = msg.inputVersion
+		m.SetItems(msg.suggestions)
 		return m, m.selectionChanged()
 	}
 	var cmd tea.Cmd
 	m.queryInput, cmd = m.queryInput.Update(msg)
 	if originalQueryInputValue != m.queryInput.Value() {
 		log.Printf("old value: %s vs new value: %s", originalQueryInputValue, m.queryInput.Value())
+		m.inputVersion++
 		return m, tea.Batch(cmd, requestDebouncedQuery(m.queryInput.Value()))
 	}
 	return m, cmd
@@ -143,11 +166,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 func (m Model) queryInputView() string {
 	comment := m.comment
-	if len(comment) > m.queryInput.Width {
-		comment = comment[:m.queryInput.Width] + ".."
+	if lipgloss.Width(comment) > m.queryInput.Width {
+		comment = ansi.Truncate(comment, m.queryInput.Width, "") + ".."
 	}
-	commentStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "#9B9B9B", Light: "#5C5C5C"})
-	return m.styleForInput.Render(m.queryInput.View() + "\n" + commentStyle.Render(comment))
+	return m.styleForInput.Render(m.queryInput.View() + "\n" + hintStyle.Render(comment))
 }
 
 func (m Model) listView() string {
@@ -158,7 +180,49 @@ func (m Model) View() string {
 	return lipgloss.JoinVertical(lipgloss.Left, m.queryInputView(), m.listView())
 }
 
-func (m *Model) SetItems(items []string) {
+func (m *Model) setQuery(query string) {
+	m.queryInput.SetValue(query)
+	m.queryInput.CursorEnd()
+	m.inputVersion++
+}
+
+// RefreshSuggestions updates the list for the current input without a delay.
+func (m Model) RefreshSuggestions() tea.Cmd {
+	return m.performQuery(m.queryInput.Value())
+}
+
+func (m *Model) updateStaleList(ctx context.Context) {
+	if m.engine == nil || m.listVersion == m.inputVersion {
+		return
+	}
+	m.SetItems(m.engine.Query(ctx, m.queryInput.Value()))
+	m.listVersion = m.inputVersion
+}
+
+// AcceptRow replaces the input with the highlighted row and suffix. It reports whether it did.
+// It keeps the input if the cursor is not at its end, if the row still needs an argument, or if
+// keepsTyped says so. moved tells keepsTyped whether the user moved the highlight.
+func (m *Model) AcceptRow(suffix string, keepsTyped func(ctx context.Context, typed string, moved bool) bool) bool {
+	typed := m.queryInput.Value()
+	if m.engine == nil || m.queryInput.Position() != len([]rune(typed)) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), keyPressLimit)
+	defer cancel()
+	moved := m.listVersion == m.inputVersion && m.list.Index() > 0
+	if keepsTyped(ctx, typed, moved) {
+		return false
+	}
+	m.updateStaleList(ctx)
+	row := m.SelectedValue()
+	if row == "" || strings.HasSuffix(row, "(") {
+		return false
+	}
+	m.setQuery(row + suffix)
+	return true
+}
+
+func (m *Model) SetItems(items []Suggestion) {
 	log.Println("Set items")
 	listItems := make([]list.Item, 0, len(items))
 	for _, listitem := range items {
@@ -174,7 +238,7 @@ func (m *Model) GetItems() []string {
 	listItems := make([]string, 0, len(items))
 	for _, listitem := range items {
 		listitem := listitem.(item)
-		listItems = append(listItems, string(listitem))
+		listItems = append(listItems, listitem.Query)
 	}
 	return listItems
 }
@@ -182,13 +246,16 @@ func (m *Model) GetItems() []string {
 func (m Model) SelectedValue() string {
 	selectedValue, ok := m.list.SelectedItem().(item)
 	if ok {
-		return string(selectedValue)
+		return selectedValue.Query
 	}
 	return ""
 }
 
 func (m Model) selectionChanged() tea.Cmd {
 	log.Printf("Changed to new value: %v", m.SelectedValue())
+	if m.list.SelectedItem() == nil {
+		return nil
+	}
 	return func() tea.Msg {
 		return SelectionChangedMsg(m.SelectedValue())
 	}
@@ -196,10 +263,6 @@ func (m Model) selectionChanged() tea.Cmd {
 
 func (m Model) CurrentQuery() string {
 	return m.queryInput.Value()
-}
-
-func (m *Model) SetQueryInput(query string) {
-	m.queryInput.SetValue(query)
 }
 
 func (m *Model) SetComment(comment string) {

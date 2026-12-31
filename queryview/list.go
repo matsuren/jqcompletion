@@ -7,11 +7,14 @@ import (
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
-type item string
+type item Suggestion
 
 func (i item) FilterValue() string { return "" }
+
+var hintStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "#9B9B9B", Light: "#5C5C5C"})
 
 type itemDelegate struct{}
 
@@ -25,10 +28,16 @@ func (d itemDelegate) Render(w io.Writer, m list.Model, index int, listItem list
 	}
 	style := lipgloss.NewStyle().PaddingLeft(3)
 	frameX, _ := style.GetFrameSize()
-	str := string(i)
-	if len(str)+frameX > m.Width() {
+	str := i.Query
+	hint := ""
+	if i.Hint != "" {
+		hint = "  " + i.Hint
+	}
+	room := m.Width() - frameX - lipgloss.Width(hint)
+	if width := lipgloss.Width(str); width > room {
 		prefix := "…"
-		str = prefix + str[len(str)-m.Width()+frameX+len(prefix):]
+		hidden := width - max(room-lipgloss.Width(prefix), 0)
+		str = ansi.TruncateLeft(str, hidden, prefix)
 	}
 	if index == m.Index() {
 		prefix := "> "
@@ -39,7 +48,7 @@ func (d itemDelegate) Render(w io.Writer, m list.Model, index int, listItem list
 		}
 		style = style.PaddingLeft(newPaddingLeft).Foreground(mainColor)
 	}
-	_, _ = fmt.Fprint(w, style.Render(str))
+	_, _ = fmt.Fprint(w, style.Render(str)+hintStyle.Render(hint))
 }
 
 func newList(width, height int) list.Model {

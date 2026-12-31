@@ -1,39 +1,18 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"math"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/itchyny/gojq"
-	"github.com/sahilm/fuzzy"
 )
-
-type KeySearchEngine struct {
-	keys []string
-}
-
-func (e KeySearchEngine) Query(query string) []string {
-	return FuzzyFind(query, e.keys)
-}
-
-func FuzzyFind(query string, candidates []string) []string {
-	if len(candidates) == 0 {
-		return nil
-	}
-	if query == "" {
-		return candidates
-	}
-	matches := fuzzy.Find(query, candidates)
-	result := make([]string, 0, len(matches))
-	for _, match := range matches {
-		result = append(result, match.Str)
-	}
-	return result
-}
 
 var (
 	logLevel = new(slog.LevelVar)
@@ -85,82 +64,6 @@ func GetKeys(jsonData interface{}) ([]string, error) {
 	return strKeys, nil
 }
 
-func GetUnnestedKeys(jsonData interface{}) ([]string, error) {
-	query, err := gojq.Parse(". | paths")
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse query: %w", err)
-	}
-
-	code, err := gojq.Compile(query)
-	if err != nil {
-		return nil, fmt.Errorf("failed to compile query: %w", err)
-	}
-
-	iter := code.Run(jsonData)
-	joinedPaths := make([]string, 0, 20)
-	for {
-		data, ok := iter.Next()
-		if !ok {
-			break
-		}
-		if err, ok := data.(error); ok {
-			return nil, fmt.Errorf("got error: %v", err)
-		}
-		switch v := data.(type) {
-		case []interface{}:
-			joinedPaths = append(joinedPaths, JoinPath(v))
-		default:
-			return nil, fmt.Errorf("wrong data type: %T", v)
-		}
-	}
-
-	// Remove duplicate
-	slices.Sort(joinedPaths)
-	return slices.Compact(joinedPaths), nil
-}
-
-// bareKey matches the keys that jq accepts after a dot without quotes.
-var bareKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-func JoinPath(v []interface{}) string {
-	joinedPath := ""
-	for _, path := range v {
-		switch path := path.(type) {
-		case int:
-			joinedPath += "[]"
-		case string:
-			if bareKey.MatchString(path) {
-				joinedPath += "." + path
-			} else {
-				quoted, _ := gojq.Marshal(path) // never fails for a string
-				joinedPath += "." + string(quoted)
-			}
-		}
-	}
-	return joinedPath
-}
-
-// addTryOperators adds ? after each [] in key that produces an iteration error on jsonData.
-// For example, .[].orders[].id becomes .[].orders[]?.id if .orders is missing in some elements.
-func addTryOperators(key string, jsonData interface{}) string {
-	var result strings.Builder
-	i := 0
-	for i < len(key) {
-		if i+1 < len(key) && key[i] == '[' && key[i+1] == ']' {
-			result.WriteString("[]")
-			// Check if the prefix up to this [] produces an iteration error
-			if hasIterationError(key[:i+2], jsonData) {
-				result.WriteByte('?')
-			}
-			i += 2
-		} else {
-			result.WriteByte(key[i])
-			i++
-		}
-	}
-	return result.String()
-}
-
 // hasIterationError checks if running queryStr on jsonData produces any iteration error
 // (e.g., "null has no elements" when a key is missing in some array elements).
 func hasIterationError(queryStr string, jsonData interface{}) bool {
@@ -185,8 +88,48 @@ func hasIterationError(queryStr string, jsonData interface{}) bool {
 	return false
 }
 
+// replaceNonFinite replaces the numbers that JSON cannot hold, as jq does when it prints them.
+func replaceNonFinite(v interface{}) (replacement interface{}, replaced bool) {
+	switch v := v.(type) {
+	case float64:
+		if math.IsNaN(v) {
+			return nil, true
+		}
+		if math.IsInf(v, 0) {
+			return math.Copysign(math.MaxFloat64, v), true
+		}
+	case []interface{}:
+		var changed []interface{}
+		for i, item := range v {
+			if replacement, replaced := replaceNonFinite(item); replaced {
+				if changed == nil {
+					changed = slices.Clone(v)
+				}
+				changed[i] = replacement
+			}
+		}
+		if changed != nil {
+			return changed, true
+		}
+	case map[string]interface{}:
+		var changed map[string]interface{}
+		for key, value := range v {
+			if replacement, replaced := replaceNonFinite(value); replaced {
+				if changed == nil {
+					changed = maps.Clone(v)
+				}
+				changed[key] = replacement
+			}
+		}
+		if changed != nil {
+			return changed, true
+		}
+	}
+	return v, false
+}
+
 // runQuery returns each result of queryStr as one element.
-func runQuery(queryStr string, jsonData interface{}) ([]interface{}, error) {
+func runQuery(ctx context.Context, queryStr string, jsonData interface{}) ([]interface{}, error) {
 	query, err := gojq.Parse(queryStr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse query: %w", err)
@@ -195,7 +138,7 @@ func runQuery(queryStr string, jsonData interface{}) ([]interface{}, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile query: %w", err)
 	}
-	iter := code.Run(jsonData)
+	iter := code.RunWithContext(ctx, jsonData)
 	var results []interface{}
 	nonNilCount := 0
 	hasError := false
@@ -204,12 +147,16 @@ func runQuery(queryStr string, jsonData interface{}) ([]interface{}, error) {
 		if !ok {
 			break
 		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if _, ok := v.(error); ok {
 			// Replace iteration errors with null (e.g., when a JSONL line lacks a key)
 			hasError = true
 			results = append(results, nil)
 			continue
 		}
+		v, _ = replaceNonFinite(v)
 		if v != nil {
 			nonNilCount++
 		}
@@ -225,16 +172,20 @@ func runQuery(queryStr string, jsonData interface{}) ([]interface{}, error) {
 	return results, nil
 }
 
+func joinResults(results []interface{}) interface{} {
+	if len(results) == 1 {
+		return results[0]
+	}
+	return results
+}
+
 // QueryJsonData returns a single result as is, and multiple results as one array.
 func QueryJsonData(queryStr string, jsonData interface{}) (interface{}, error) {
-	results, err := runQuery(queryStr, jsonData)
+	results, err := runQuery(context.Background(), queryStr, jsonData)
 	if err != nil {
 		return nil, err
 	}
-	if len(results) == 1 {
-		return results[0], nil
-	}
-	return results, nil
+	return joinResults(results), nil
 }
 
 // historyQuery returns a jq query that gives the output of queryStr as one value.
@@ -243,7 +194,7 @@ func historyQuery(queryStr string, jsonData interface{}) (string, error) {
 	if hasIterationError(queryStr, jsonData) {
 		return "", fmt.Errorf("query has errors: %s", queryStr)
 	}
-	results, err := runQuery(queryStr, jsonData)
+	results, err := runQuery(context.Background(), queryStr, jsonData)
 	if err != nil {
 		return "", err
 	}
@@ -258,30 +209,54 @@ func historyQuery(queryStr string, jsonData interface{}) (string, error) {
 	return "[" + query.String() + "]", nil
 }
 
-func RobustQueryJsonData(queryStr string, jsonData interface{}) (string, interface{}) {
-	queryCandidates := generateQueryCandidates(queryStr)
-	for _, query := range queryCandidates {
-		results, err := QueryJsonData(query, jsonData)
+func RobustQueryJsonData(ctx context.Context, queryStr string, jsonData interface{}) (evaluated string, output interface{}, count int) {
+	for _, query := range generateQueryCandidates(queryStr, jsonData) {
+		results, err := runQuery(ctx, query, jsonData)
 		logger.Debug(fmt.Sprintf("query: %v and got: %v, %v", query, results, err))
+		if ctx.Err() != nil {
+			return "", "ERROR: The query takes too long", 0
+		}
 		if err == nil {
-			return query, results
+			return query, joinResults(results), len(results)
 		}
 	}
-	return "", "ERROR: Cannot find"
+	return "", "ERROR: Cannot find", 0
 }
 
-func generateQueryCandidates(queryStr string) []string {
-	if queryStr == "keys" {
-		return []string{"keys"}
+var leadingKey = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*|[0-9]+|"(?:[^"\\]|\\.)*")\s*(\(?)`)
+
+func withKeyDot(queryStr string, jsonData interface{}) string {
+	fields, isObject := jsonData.(map[string]interface{})
+	match := leadingKey.FindStringSubmatch(queryStr)
+	if !isObject || match == nil {
+		return queryStr
 	}
-	parts := strings.Split(strings.Trim(queryStr, "."), ".")
-	candidates := make([]string, 0, len(parts)+1)
-	// Generate queries from most specific to least specific
-	// Example: .user.wrongkey -> .user -> .
-	for i := 0; i <= len(parts); i++ {
-		subParts := parts[:len(parts)-i]
-		candidates = append(candidates, "."+strings.Join(subParts, "."))
+	key := match[1]
+	if unquoted, err := gojq.Parse(key); err == nil && unquoted.Term != nil && unquoted.Term.Str != nil {
+		key = unquoted.Term.Str.Str
 	}
+	isFunctionCall := match[2] == "("
+	if _, isKey := fields[key]; !isKey || isFunctionCall {
+		return queryStr
+	}
+	return fieldAccess(key) + queryStr[len(match[1]):]
+}
+
+// Example: .user.wrongkey -> .user -> .
+func generateQueryCandidates(queryStr string, jsonData interface{}) []string {
+	var candidates []string
+	for rest := strings.TrimSpace(queryStr); rest != ""; {
+		if dotted := withKeyDot(rest, jsonData); dotted != rest {
+			candidates = append(candidates, dotted)
+		}
+		candidates = append(candidates, rest)
+		if !strings.HasPrefix(rest, ".") {
+			candidates = append(candidates, "."+rest)
+		}
+		cut := max(strings.LastIndexAny(rest, ".|"), 0)
+		rest = strings.TrimSpace(rest[:cut])
+	}
+	candidates = append(candidates, ".")
 	logger.Debug("Show generated", "candidates", candidates)
 	return candidates
 }

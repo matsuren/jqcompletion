@@ -1,9 +1,10 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log"
 	"os"
-	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -14,6 +15,7 @@ import (
 type model struct {
 	jsonKeyView    queryview.Model
 	jsonOutputView jsonview.Model
+	engine         *completionEngine
 	rawJsonData    interface{}
 	queryEval      string
 	queryHist      string
@@ -45,6 +47,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			query := m.jsonKeyView.CurrentQuery()
 			m = m.UpdateJsonOutputViewByQuery(query)
 			return m, nil
+		case tea.KeyRunes:
+			if string(msg.Runes) == "|" && !msg.Paste && m.jsonKeyView.AcceptRow(" | ", m.engine.PipeKeepsTyped) {
+				return m, m.jsonKeyView.RefreshSuggestions()
+			}
 		case tea.KeyCtrlS:
 			// Reload based on current query
 			if m.queryEval != "." {
@@ -99,12 +105,22 @@ func readOnlyFileExecTeaCmd(jsonData interface{}) tea.Cmd {
 }
 
 func (m model) UpdateJsonOutputViewByQuery(query string) model {
-	var jsonData interface{}
-	m.queryEval, jsonData = RobustQueryJsonData(query, m.rawJsonData)
+	ctx, cancel := context.WithTimeout(context.Background(), outputLimit)
+	defer cancel()
+	return m.showOutput(RobustQueryJsonData(ctx, query, m.rawJsonData))
+}
+
+func (m model) showOutput(evaluated string, jsonData interface{}, count int) model {
+	if count == 0 {
+		m.jsonOutputView.SetTitle(fmt.Sprint(jsonData))
+		return m
+	}
+	m.queryEval = evaluated
 	err := m.jsonOutputView.SetJsonData(jsonData)
 	if err != nil {
 		panic(err)
 	}
+	m.jsonOutputView.SetTitle(outputTitle(jsonData, count))
 	m.jsonKeyView.SetComment(m.queryHist + m.queryEval)
 	return m
 }
@@ -127,26 +143,13 @@ func (m *model) SetJsonData(jsonData interface{}) {
 	m.rawJsonData = jsonData
 
 	// Query view
-	keys, err := GetUnnestedKeys(m.rawJsonData)
-	if err != nil {
-		panic(err)
-	}
-	// Add ? after specific [] that produce iteration errors (e.g., missing keys in some array elements)
-	for i, key := range keys {
-		if strings.Contains(key, "[]") {
-			keys[i] = addTryOperators(key, m.rawJsonData)
-		}
-	}
-	// Add `.` to query everything
-	keys = append([]string{"."}, keys...)
-	engine := KeySearchEngine{
-		keys: keys,
-	}
-	m.jsonKeyView.SetEngine(engine)
+	m.engine = newCompletionEngine(m.rawJsonData)
+	m.jsonKeyView.SetEngine(m.engine)
 
 	// Output view
-	err = m.jsonOutputView.SetJsonData(m.rawJsonData)
+	err := m.jsonOutputView.SetJsonData(m.rawJsonData)
 	if err != nil {
 		panic(err)
 	}
+	m.jsonOutputView.SetTitle(outputTitle(m.rawJsonData, 1))
 }

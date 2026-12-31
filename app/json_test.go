@@ -1,26 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 )
-
-func TestFuzzyFind(t *testing.T) {
-	query := "banana"
-	candidates := []string{"apple", "banana", "cherry"}
-	expected := []string{"banana"}
-
-	result := FuzzyFind(query, candidates)
-
-	if !reflect.DeepEqual(result, expected) {
-		t.Errorf("FuzzyFind(%q, %v) = %v, want %v", query, candidates, result, expected)
-	}
-}
 
 func TestGetKeys(t *testing.T) {
 	input := map[string]interface{}{
@@ -51,43 +41,6 @@ func TestGetKeys(t *testing.T) {
 
 	// Use reflect.DeepEqual for comparison
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Got %v, want %v", got, want)
-	}
-}
-
-func TestGetUnnestedKeys(t *testing.T) {
-	input := map[string]interface{}{
-		"user": map[string]interface{}{
-			"name": "John",
-			"age":  30,
-		},
-		"status": "active",
-	}
-	want := []string{".status", ".user", ".user.age", ".user.name"}
-
-	got, err := GetUnnestedKeys(input)
-	// Check error cases
-	if err != nil {
-		t.Errorf("Got error: %v", err)
-		return
-	}
-
-	// Sort both slices for comparison
-	sort.Strings(got)
-	sort.Strings(want)
-
-	// Use reflect.DeepEqual for comparison
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Got %v, want %v", got, want)
-	}
-}
-
-func TestJoinPath(t *testing.T) {
-	input := []interface{}{"status", "user", 0, "id"}
-	want := ".status.user[].id"
-	got := JoinPath(input)
-
-	if got != want {
 		t.Errorf("Got %v, want %v", got, want)
 	}
 }
@@ -130,7 +83,7 @@ func TestRobustQueryJsonData(t *testing.T) {
 		query: ".user",
 	}
 
-	gotQuery, got := RobustQueryJsonData(".user.wrongkey", input)
+	gotQuery, got, _ := RobustQueryJsonData(context.Background(), ".user.wrongkey", input)
 	if !reflect.DeepEqual(got, want.result) {
 		t.Errorf("Got %v, want %v", got, want)
 	}
@@ -177,7 +130,7 @@ func TestRobustQueryJsonData2(t *testing.T) {
 		query: ".results[]",
 	}
 
-	gotQuery, got := RobustQueryJsonData(inputQuery, data)
+	gotQuery, got, _ := RobustQueryJsonData(context.Background(), inputQuery, data)
 	if !reflect.DeepEqual(gotQuery, want.query) {
 		t.Errorf("Got %v, want %v", gotQuery, want.query)
 	}
@@ -218,40 +171,12 @@ func TestRobustQueryJsonData3(t *testing.T) {
 		query: ".details[].size",
 	}
 
-	gotQuery, got := RobustQueryJsonData(inputQuery, data)
+	gotQuery, got, _ := RobustQueryJsonData(context.Background(), inputQuery, data)
 	if !reflect.DeepEqual(gotQuery, want.query) {
 		t.Errorf("Got %v, want %v", gotQuery, want.query)
 	}
 	if !reflect.DeepEqual(jsonDataToStrings(got), jsonDataToStrings(want.result)) {
 		t.Errorf("Got %v, want %v", got, want.result)
-	}
-}
-
-func TestAddTryOperators(t *testing.T) {
-	data := []interface{}{
-		map[string]interface{}{
-			"name":  "Alice",
-			"items": []interface{}{map[string]interface{}{"id": float64(1)}},
-		},
-		map[string]interface{}{
-			"name": "Bob",
-		},
-	}
-
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{".[].name", ".[].name"},              // all objects have name, no ? needed
-		{".[].items[].id", ".[].items[]?.id"}, // items missing in Bob, ? after items[]
-		{".[].items[]", ".[].items[]?"},       // same for shorter path
-		{".[]", ".[]"},                        // top-level array, no error
-	}
-	for _, tt := range tests {
-		got := addTryOperators(tt.input, data)
-		if got != tt.want {
-			t.Errorf("addTryOperators(%q) = %q, want %q", tt.input, got, tt.want)
-		}
 	}
 }
 
@@ -409,14 +334,12 @@ func TestSuggestedPathsFindSpecialKeys(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.key, func(t *testing.T) {
 			data := map[string]interface{}{"outer": map[string]interface{}{tt.key: "found"}}
-			paths, err := GetUnnestedKeys(data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if want := []string{".outer", tt.want}; !reflect.DeepEqual(paths, want) {
+			paths := queriesOf(newCompletionEngine(data).Query(context.Background(), "."))
+			slices.Sort(paths)
+			if want := []string{".", ".outer", tt.want}; !reflect.DeepEqual(paths, want) {
 				t.Fatalf("paths: got %q, want %q", paths, want)
 			}
-			gotQuery, got := RobustQueryJsonData(tt.want, data)
+			gotQuery, got, _ := RobustQueryJsonData(context.Background(), tt.want, data)
 			if gotQuery != tt.want || got != "found" {
 				t.Errorf("got %v from %s, want found from %s", got, gotQuery, tt.want)
 			}
@@ -426,7 +349,7 @@ func TestSuggestedPathsFindSpecialKeys(t *testing.T) {
 
 func TestRobustQueryFallsBackToQuotedKey(t *testing.T) {
 	data := map[string]interface{}{"example.com": map[string]interface{}{"port": 80}}
-	gotQuery, got := RobustQueryJsonData(`."example.com".wrongkey`, data)
+	gotQuery, got, _ := RobustQueryJsonData(context.Background(), `."example.com".wrongkey`, data)
 	if want := `."example.com"`; gotQuery != want {
 		t.Errorf("query: got %s, want %s", gotQuery, want)
 	}

@@ -38,24 +38,29 @@ This is a [Bubbletea](https://github.com/charmbracelet/bubbletea) TUI app (Elm a
 - **`app/` (package `main`)** — Top-level bubbletea model and entry point
   - `main.go`: CLI arg parsing, optional editor launch (when no file given), bubbletea `Program` setup. On exit, prints the final jq query.
   - `app.go`: Root `model` struct composing `queryview.Model` and `jsonview.Model`. Handles `WindowSizeMsg` (splits width 50/50), `SelectionChangedMsg` (updates JSON output on list nav), `KeyEnter` (evaluates current query), `KeyCtrlS` (saves query to history and opens result read-only in `$EDITOR`).
-  - `json.go`: JSON key extraction via `gojq` (`GetUnnestedKeys` uses `paths` to enumerate all dot-paths), jq query execution (`QueryJsonData`, `RobustQueryJsonData`), and `KeySearchEngine` (implements `queryview.Engine` using `sahilm/fuzzy`). `RobustQueryJsonData` falls back to progressively shorter prefix queries if the exact query fails.
+  - `json.go`: jq query execution via `gojq` (`runQuery`, `RobustQueryJsonData`). `RobustQueryJsonData` falls back to progressively shorter prefix queries, cut at `.` or `|`, if the exact query fails.
+  - `completion.go`: `completionEngine` (implements `queryview.Engine` using `sahilm/fuzzy`) suggests paths and builtins for the last stage of a query. `locateCursor` finds that stage and the query that feeds it. `Query` runs on a goroutine and shares the JSON data with the output, so nothing may write to that data.
+  - `builtin.go`: The table of jq builtins that completion offers, with the input types they accept and what their argument receives. Add a builtin here.
+  - `paths.go`: `listPaths` enumerates all paths in the data, with array lengths as hints.
+  - `title.go`: The text above the output (type and size).
   - `editor.go`: Editor integration using `$EDITOR` (default: vim). Handles temp file creation, file copy/load/save.
 
 - **`queryview/`** — Left panel: text input with debounced fuzzy completion list
-  - Implements `Engine` interface (`Query(string) []string`) for pluggable search backends.
+  - Defines the `Engine` interface (`Query(context.Context, string) []Suggestion`) for pluggable search backends.
   - Debounces typing by 100ms before issuing `queryRequestMsg` → `queryResponseMsg` cycle.
   - Emits `SelectionChangedMsg` when the list selection changes (on nav or new results).
 
-- **`jsonview/`** — Right panel: scrollable viewport rendering pretty-printed JSON.
+- **`jsonview/`** — Right panel: scrollable viewport rendering pretty-printed JSON below a title line. Only paging keys scroll it, because it receives the same key presses as the query input.
 
 - **`uitests/`** — Standalone manual UI test programs for `jsonview` and `queryview` in isolation (not unit tests; run interactively).
 
 ### Data flow
 
-1. User types in `queryview` input → debounced `queryRequestMsg` → `KeySearchEngine.Query()` (fuzzy match over all JSON dot-paths) → list updated.
+1. User types in `queryview` input → debounced `queryRequestMsg` → `completionEngine.Query()` (fuzzy match over paths and builtins) → list updated.
 2. User navigates list → `SelectionChangedMsg` → `app` calls `RobustQueryJsonData` → `jsonview` displays result.
-3. User presses Enter → uses raw text input value as jq query.
-4. User presses Ctrl+S → appends current query to history, saves filtered JSON to temp file, opens in `$EDITOR` (read-only for vim/nvim).
+3. User types `|` → `queryview.AcceptRow` replaces the input with the highlighted row, unless `completionEngine.PipeKeepsTyped` says that the typed query already works.
+4. User presses Enter → uses raw text input value as jq query.
+5. User presses Ctrl+S → appends current query to history, saves filtered JSON to temp file, opens in `$EDITOR` (read-only for vim/nvim).
 
 ## Git
 

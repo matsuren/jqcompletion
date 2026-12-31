@@ -67,6 +67,45 @@ func (m model) View() string {
 	return m.component.View()
 }
 
+func TestOnlyPagingKeysScroll(t *testing.T) {
+	component := New(80, 5)
+	if err := component.SetJsonString(content); err != nil {
+		t.Fatal(err)
+	}
+	top := component.View()
+
+	typed := []tea.KeyMsg{{Type: tea.KeySpace, Runes: []rune(" ")}, {Type: tea.KeyDown}, {Type: tea.KeyCtrlU}, {Type: tea.KeyCtrlD}}
+	for _, r := range "fbudjk" {
+		typed = append(typed, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	for _, msg := range typed {
+		scrolled, _ := component.Update(msg)
+		if scrolled.View() != top {
+			t.Errorf("key %q scrolled the output", msg.String())
+		}
+	}
+
+	scrolled, _ := component.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	if scrolled.View() == top {
+		t.Error("PgDown did not scroll the output")
+	}
+}
+
+func TestNewOutputStartsAtTheTop(t *testing.T) {
+	component := New(80, 5)
+	if err := component.SetJsonString(content); err != nil {
+		t.Fatal(err)
+	}
+	top := component.View()
+	component, _ = component.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	if err := component.SetJsonString(content); err != nil {
+		t.Fatal(err)
+	}
+	if component.View() != top {
+		t.Error("the new output does not start at the top")
+	}
+}
+
 func TestUI(t *testing.T) {
 	m := initModel()
 	tm := teatest.NewTestModel(
