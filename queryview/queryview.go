@@ -108,7 +108,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		margin := 3
 		m.styleForInput = m.styleForInput.Width(msg.Width - margin)
 		x, _ := m.styleForInput.GetFrameSize()
-		m.queryInput.Width = m.styleForInput.GetWidth() - x
+		cursorWidth := 1
+		// textinput does not scroll sideways if Width is 0 or less.
+		m.queryInput.Width = max(m.styleForInput.GetWidth()-lipgloss.Width(m.queryInput.Prompt)-cursorWidth, 1)
 
 		height := msg.Height - lipgloss.Height(m.queryInputView()) - margin
 		m.styleForList = m.styleForList.Width(m.styleForInput.GetWidth()).Height(height)
