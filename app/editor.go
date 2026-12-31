@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -71,6 +72,44 @@ func copyFile(src, dst string) error {
 	return nil
 }
 
+// unmarshalExact is json.Unmarshal, but it returns a long integer, such as an ID, as a json.Number.
+// A float64 would change its digits.
+func unmarshalExact(data []byte, v *interface{}) error {
+	if !json.Valid(data) {
+		return json.Unmarshal(data, v) // describes the error
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(v); err != nil {
+		return err
+	}
+	*v = otherNumbersToFloat(*v)
+	return nil
+}
+
+func otherNumbersToFloat(v interface{}) interface{} {
+	switch v := v.(type) {
+	case []interface{}:
+		for i, item := range v {
+			v[i] = otherNumbersToFloat(item)
+		}
+	case map[string]interface{}:
+		for key, value := range v {
+			v[key] = otherNumbersToFloat(value)
+		}
+	case json.Number:
+		// A float64 keeps all integers with up to 15 digits
+		isLongInteger := len(v) > 15 && !strings.ContainsAny(v.String(), ".eE")
+		if isLongInteger {
+			return v
+		}
+		number, _ := v.Float64() // infinite if the number is too large
+		finite, _ := replaceNonFinite(number)
+		return finite
+	}
+	return v
+}
+
 func LoadJsonFile(jsonPath string) (interface{}, bool, error) {
 	logger.Debug("Loading:", "jsonPath", jsonPath)
 	// Read the JSON file
@@ -84,7 +123,7 @@ func LoadJsonFile(jsonPath string) (interface{}, bool, error) {
 	// Parse the JSON
 	logger.Debug("Parsing:", "jsonPath", jsonPath)
 	var rawJsonData interface{}
-	err = json.Unmarshal(jsonData, &rawJsonData)
+	err = unmarshalExact(jsonData, &rawJsonData)
 	if err == nil {
 		logger.Debug("Done LoadJsonFile")
 		return rawJsonData, false, nil
@@ -100,7 +139,7 @@ func LoadJsonFile(jsonPath string) (interface{}, bool, error) {
 			continue
 		}
 		var item interface{}
-		if err := json.Unmarshal(trimmed, &item); err != nil {
+		if err := unmarshalExact(trimmed, &item); err != nil {
 			return nil, false, fmt.Errorf("error parsing JSONL line: %w", err)
 		}
 		items = append(items, item)
