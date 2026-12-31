@@ -1,6 +1,7 @@
 package queryview
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -141,7 +142,7 @@ func TestLongRowKeepsWholeCharacters(t *testing.T) {
 
 type MockEngine struct{}
 
-func (e MockEngine) Query(query string) []Suggestion {
+func (e MockEngine) Query(_ context.Context, query string) []Suggestion {
 	list := make([]Suggestion, 0, len(query))
 	list = append(list, Suggestion{Query: "default 1", Hint: "[1]"})
 	for i := 0; i < len(query); i++ {

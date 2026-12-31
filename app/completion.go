@@ -1,32 +1,139 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/matsuren/jqcompletion/queryview"
 	"github.com/sahilm/fuzzy"
 )
 
-// Some queries, such as "repeat(1)", never end. This limit stops them.
-const outputLimit = 10 * time.Second
+// Some queries, such as "repeat(1)", never end. These limits stop them.
+const (
+	suggestionLimit = 2 * time.Second
+	outputLimit     = 10 * time.Second
+)
 
 type completionEngine struct {
-	paths []queryview.Suggestion
+	data         interface{}
+	stages       sync.Map
+	cancelLatest atomic.Pointer[context.CancelFunc]
+}
+
+type stage struct {
+	builtins []queryview.Suggestion
+	paths    []queryview.Suggestion
 }
 
 func newCompletionEngine(jsonData interface{}) *completionEngine {
-	whole := queryview.Suggestion{Query: "."}
-	if items, ok := jsonData.([]interface{}); ok {
-		whole.Hint = fmt.Sprintf("[%d]", len(items))
-	}
-	paths := listPaths([]interface{}{jsonData})
-	return &completionEngine{paths: append([]queryview.Suggestion{whole}, paths...)}
+	e := &completionEngine{data: jsonData}
+	e.stages.Store(".", newStage([]interface{}{e.data}))
+	return e
 }
 
-func (e *completionEngine) Query(query string) []queryview.Suggestion {
-	return match(query, e.paths)
+func newStage(inputs []interface{}) stage {
+	var found kind
+	for _, input := range inputs {
+		found |= kindOf(input)
+	}
+	nonNull := found &^ kindNull
+	s := stage{paths: listPaths(inputs)}
+	for _, b := range builtinsInDisplayOrder {
+		acceptsAll := nonNull&^b.accepts == 0
+		if nonNull == 0 || !acceptsAll {
+			continue
+		}
+		row := queryview.Suggestion{Query: b.text()}
+		if len(inputs) == 1 {
+			row.Hint = b.hint(inputs[0])
+		}
+		s.builtins = append(s.builtins, row)
+	}
+	return s
+}
+
+func (e *completionEngine) stageAfter(ctx context.Context, query string) stage {
+	if known, ok := e.stages.Load(query); ok {
+		return known.(stage)
+	}
+	var s stage
+	if outputs, err := runQuery(ctx, query, e.data); err == nil {
+		s = newStage(outputs)
+	}
+	if ctx.Err() == nil {
+		e.stages.Store(query, s)
+	}
+	return s
+}
+
+func (e *completionEngine) Query(ctx context.Context, query string) []queryview.Suggestion {
+	ctx, cancel := context.WithTimeout(ctx, suggestionLimit)
+	defer cancel()
+	if cancelPrevious := e.cancelLatest.Swap(&cancel); cancelPrevious != nil {
+		(*cancelPrevious)()
+	}
+
+	if query == "" {
+		query = "."
+	}
+	pos := locateCursor(query)
+	if pos.before != "" {
+		query = withKeyDot(query, e.data)
+		pos = locateCursor(query)
+	}
+	s := e.stageAfter(ctx, pos.input)
+	names, paths := s.builtins, s.paths
+	atStart := pos.before == ""
+	if atStart {
+		names = slices.DeleteFunc(slices.Clone(names), func(name queryview.Suggestion) bool {
+			return isKey(name.Query, paths)
+		})
+		whole := queryview.Suggestion{Query: "."}
+		if items, ok := e.data.([]interface{}); ok {
+			whole.Hint = fmt.Sprintf("[%d]", len(items))
+		}
+		paths = append([]queryview.Suggestion{whole}, paths...)
+	}
+	if strings.HasPrefix(pos.word, ".") {
+		names = nil
+	}
+
+	var rows []queryview.Suggestion
+	if atStart || pos.queryClosers != "" {
+		rows = slices.Concat(match(pos.word, paths), match(pos.word, names))
+	} else {
+		rows = match(pos.word, slices.Concat(names, paths))
+	}
+	for _, exact := range []string{fieldAccess(pos.word), pos.word} {
+		if i := slices.IndexFunc(rows, func(row queryview.Suggestion) bool { return row.Query == exact }); i > 0 {
+			row := rows[i]
+			rows = slices.Insert(slices.Delete(rows, i, i+1), 0, row)
+		}
+	}
+	if len(rows) == 0 {
+		closed := query + pos.queryClosers
+		if _, err := runQuery(ctx, closed, e.data); err != nil {
+			return nil
+		}
+		return []queryview.Suggestion{{Query: closed}}
+	}
+	for i := range rows {
+		rows[i].Query = pos.before + rows[i].Query
+		if !strings.HasSuffix(rows[i].Query, "(") {
+			rows[i].Query += pos.rowClosers
+		}
+	}
+	return rows
+}
+
+func isKey(name string, paths []queryview.Suggestion) bool {
+	return slices.ContainsFunc(paths, func(path queryview.Suggestion) bool { return path.Query == "."+name })
 }
 
 type suggestionSource []queryview.Suggestion
@@ -44,4 +151,111 @@ func match(word string, rows []queryview.Suggestion) []queryview.Suggestion {
 		matched = append(matched, rows[m.Index])
 	}
 	return matched
+}
+
+func (e *completionEngine) PipeKeepsTyped(ctx context.Context, typed string, moved bool) bool {
+	if locateCursor(typed).queryClosers != "" {
+		return true
+	}
+	if moved {
+		return false
+	}
+	if withKeyDot(typed, e.data) != typed {
+		return false
+	}
+	_, err := runQuery(ctx, typed, e.data)
+	return err == nil || errors.Is(err, context.DeadlineExceeded)
+}
+
+type cursor struct {
+	input                    string
+	before                   string
+	word                     string
+	queryClosers, rowClosers string
+}
+
+func locateCursor(query string) cursor {
+	type stageStart struct {
+		input   string
+		start   int
+		updated string
+	}
+	type bracket struct {
+		opened int
+		closer string
+		outer  stageStart
+	}
+	current := stageStart{input: "."}
+	var open []bracket
+	inString := false
+	for i := 0; i < len(query); i++ {
+		if inString {
+			switch query[i] {
+			case '\\':
+				i++
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch query[i] {
+		case '"':
+			inString = true
+		case '|':
+			output := pipe(current.input, strings.TrimSpace(query[current.start:i]))
+			if strings.HasPrefix(query[i:], "|=") {
+				current.updated = output
+			} else {
+				current = stageStart{input: output, start: i + 1}
+			}
+		case '(':
+			open = append(open, bracket{i, ")", current})
+			input := current.input
+			if current.updated != "" {
+				input = current.updated
+			}
+			current = stageStart{input: pipe(input, argumentInput(query[:i])), start: i + 1}
+		case '[':
+			open = append(open, bracket{i, "]", current})
+			if opensArray(query[:i]) {
+				current.start = i + 1
+			}
+		case '{':
+			open = append(open, bracket{i, "}", current})
+		case ')', ']', '}':
+			if last := len(open) - 1; last >= 0 {
+				current, open = open[last].outer, open[:last]
+			}
+		}
+	}
+	at := cursor{
+		input:  current.input,
+		before: query[:current.start],
+		word:   strings.TrimSpace(query[current.start:]),
+	}
+	if strings.HasSuffix(at.before, "|") {
+		at.before += " "
+	}
+	for i := len(open) - 1; i >= 0; i-- {
+		at.queryClosers += open[i].closer
+		if open[i].opened < current.start {
+			at.rowClosers += open[i].closer
+		}
+	}
+	return at
+}
+
+func opensArray(beforeBracket string) bool {
+	return beforeBracket == "" || strings.ContainsAny(beforeBracket[len(beforeBracket)-1:], " |,:([{")
+}
+
+func pipe(first, second string) string {
+	switch {
+	case first == ".":
+		return second
+	case second == ".":
+		return first
+	default:
+		return first + " | " + second
+	}
 }

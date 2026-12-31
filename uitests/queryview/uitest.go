@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -12,7 +13,7 @@ import (
 
 type MockEngine struct{}
 
-func (e MockEngine) Query(query string) []queryview.Suggestion {
+func (e MockEngine) Query(_ context.Context, query string) []queryview.Suggestion {
 	list := make([]queryview.Suggestion, 0, len(query))
 	list = append(list, queryview.Suggestion{Query: "default 1", Hint: "[1]"})
 	for i := 0; i < len(query); i++ {

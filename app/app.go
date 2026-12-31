@@ -15,6 +15,7 @@ import (
 type model struct {
 	jsonKeyView    queryview.Model
 	jsonOutputView jsonview.Model
+	engine         *completionEngine
 	rawJsonData    interface{}
 	queryEval      string
 	queryHist      string
@@ -46,6 +47,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			query := m.jsonKeyView.CurrentQuery()
 			m = m.UpdateJsonOutputViewByQuery(query)
 			return m, nil
+		case tea.KeyRunes:
+			if string(msg.Runes) == "|" && !msg.Paste && m.jsonKeyView.AcceptRow(" | ", m.engine.PipeKeepsTyped) {
+				return m, m.jsonKeyView.RefreshSuggestions()
+			}
 		case tea.KeyCtrlS:
 			// Reload based on current query
 			if m.queryEval != "." {
@@ -138,7 +143,8 @@ func (m *model) SetJsonData(jsonData interface{}) {
 	m.rawJsonData = jsonData
 
 	// Query view
-	m.jsonKeyView.SetEngine(newCompletionEngine(m.rawJsonData))
+	m.engine = newCompletionEngine(m.rawJsonData)
+	m.jsonKeyView.SetEngine(m.engine)
 
 	// Output view
 	err := m.jsonOutputView.SetJsonData(m.rawJsonData)

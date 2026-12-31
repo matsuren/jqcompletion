@@ -1,7 +1,9 @@
 package queryview
 
 import (
+	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/list"
@@ -35,6 +37,7 @@ type (
 
 const (
 	debounceDuration = 100 * time.Millisecond
+	keyPressLimit    = 200 * time.Millisecond
 )
 
 // Suggestion is a list row. Hint is shown after Query and is not part of it.
@@ -45,7 +48,7 @@ type Suggestion struct {
 
 // Engine finds the suggestions for a query. Query runs on a goroutine.
 type Engine interface {
-	Query(string) []Suggestion
+	Query(context.Context, string) []Suggestion
 }
 
 func (m *Model) SetEngine(engine Engine) {
@@ -66,7 +69,7 @@ func (m Model) performQuery(query string) tea.Cmd {
 	}
 	log.Printf("queryview: performQuery with %s", query)
 	return func() tea.Msg {
-		return queryResponseMsg{inputVersion: version, suggestions: engine.Query(query)}
+		return queryResponseMsg{inputVersion: version, suggestions: engine.Query(context.Background(), query)}
 	}
 }
 
@@ -127,7 +130,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 		case tea.KeyTab:
 			log.Printf("Tab: %#v", msg)
-			m.updateStaleList()
+			ctx, cancel := context.WithTimeout(context.Background(), keyPressLimit)
+			defer cancel()
+			m.updateStaleList(ctx)
 			selectedItem, ok := m.list.SelectedItem().(item)
 			if !ok {
 				return m, nil
@@ -186,12 +191,35 @@ func (m Model) RefreshSuggestions() tea.Cmd {
 	return m.performQuery(m.queryInput.Value())
 }
 
-func (m *Model) updateStaleList() {
+func (m *Model) updateStaleList(ctx context.Context) {
 	if m.engine == nil || m.listVersion == m.inputVersion {
 		return
 	}
-	m.SetItems(m.engine.Query(m.queryInput.Value()))
+	m.SetItems(m.engine.Query(ctx, m.queryInput.Value()))
 	m.listVersion = m.inputVersion
+}
+
+// AcceptRow replaces the input with the highlighted row and suffix. It reports whether it did.
+// It keeps the input if the cursor is not at its end, if the row still needs an argument, or if
+// keepsTyped says so. moved tells keepsTyped whether the user moved the highlight.
+func (m *Model) AcceptRow(suffix string, keepsTyped func(ctx context.Context, typed string, moved bool) bool) bool {
+	typed := m.queryInput.Value()
+	if m.engine == nil || m.queryInput.Position() != len([]rune(typed)) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), keyPressLimit)
+	defer cancel()
+	moved := m.listVersion == m.inputVersion && m.list.Index() > 0
+	if keepsTyped(ctx, typed, moved) {
+		return false
+	}
+	m.updateStaleList(ctx)
+	row := m.SelectedValue()
+	if row == "" || strings.HasSuffix(row, "(") {
+		return false
+	}
+	m.setQuery(row + suffix)
+	return true
 }
 
 func (m *Model) SetItems(items []Suggestion) {
@@ -225,6 +253,9 @@ func (m Model) SelectedValue() string {
 
 func (m Model) selectionChanged() tea.Cmd {
 	log.Printf("Changed to new value: %v", m.SelectedValue())
+	if m.list.SelectedItem() == nil {
+		return nil
+	}
 	return func() tea.Msg {
 		return SelectionChangedMsg(m.SelectedValue())
 	}
