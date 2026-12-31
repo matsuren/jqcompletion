@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type item string
@@ -26,9 +27,11 @@ func (d itemDelegate) Render(w io.Writer, m list.Model, index int, listItem list
 	style := lipgloss.NewStyle().PaddingLeft(3)
 	frameX, _ := style.GetFrameSize()
 	str := string(i)
-	if len(str)+frameX > m.Width() {
+	room := m.Width() - frameX
+	if width := lipgloss.Width(str); width > room {
 		prefix := "…"
-		str = prefix + str[len(str)-m.Width()+frameX+len(prefix):]
+		hidden := width - max(room-lipgloss.Width(prefix), 0)
+		str = ansi.TruncateLeft(str, hidden, prefix)
 	}
 	if index == m.Index() {
 		prefix := "> "

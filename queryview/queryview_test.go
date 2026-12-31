@@ -5,8 +5,10 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/exp/teatest"
@@ -115,6 +117,21 @@ func TestUITabCompletion(t *testing.T) {
 	if finalModel.component.queryInput.Value() != fakeData[1] {
 		t.Errorf("actual: %s vs expected: %s",
 			finalModel.component.queryInput.Value(), fakeData[1])
+	}
+}
+
+func TestLongRowKeepsWholeCharacters(t *testing.T) {
+	for width := 24; width < 30; width++ {
+		component := New()
+		component.SetItems([]string{".設定.地域.名前.住所.番号"})
+		component, _ = component.Update(tea.WindowSizeMsg{Width: width, Height: 20})
+		view := component.View()
+		if !utf8.ValidString(view) || strings.ContainsRune(view, utf8.RuneError) {
+			t.Errorf("width %d: the row has a broken character", width)
+		}
+		if !strings.Contains(view, "番号") {
+			t.Errorf("width %d: the row lost its end", width)
+		}
 	}
 }
 

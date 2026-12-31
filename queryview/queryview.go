@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type Model struct {
@@ -143,8 +144,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 func (m Model) queryInputView() string {
 	comment := m.comment
-	if len(comment) > m.queryInput.Width {
-		comment = comment[:m.queryInput.Width] + ".."
+	if lipgloss.Width(comment) > m.queryInput.Width {
+		comment = ansi.Truncate(comment, m.queryInput.Width, "") + ".."
 	}
 	commentStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "#9B9B9B", Light: "#5C5C5C"})
 	return m.styleForInput.Render(m.queryInput.View() + "\n" + commentStyle.Render(comment))
