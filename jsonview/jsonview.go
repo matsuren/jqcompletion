@@ -4,17 +4,31 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
+	"sort"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
+
+// place is a position in the text that does not depend on the width of the pane.
+type place struct {
+	line   int
+	part   float64 // of the rows of the line
+	offset int     // the row of this place at the current width
+}
 
 type Model struct {
 	viewport viewport.Model
 	style    lipgloss.Style
 	jsonData interface{}
+	jsonText string
+	rows     []int // the first row of each line of jsonText, and the number of rows
+	place    place
 	title    string
 }
 
@@ -54,13 +68,56 @@ func (m *Model) SetJsonData(jsonData interface{}) error {
 		return fmt.Errorf("json.MarshalIndent failed: %w", err)
 	}
 	log.Println("Start SetContent")
-	m.viewport.SetContent(string(resultBytes))
+	m.jsonText = string(resultBytes)
+	m.wrapText()
 	m.viewport.GotoTop()
+	m.place = place{}
 	log.Println("Done SetJsonDataInView")
 
 	// Save jsonData for getter
 	m.jsonData = jsonData
 	return nil
+}
+
+// wrapText splits the lines that are wider than the viewport. The viewport wraps such lines too, but
+// it does not count the extra rows, so it stops before the end.
+func (m *Model) wrapText() {
+	width := m.viewport.Width
+	var rows []string
+	m.rows = nil
+	for _, line := range strings.Split(m.jsonText, "\n") {
+		m.rows = append(m.rows, len(rows))
+		if len(line) <= width {
+			rows = append(rows, line)
+			continue
+		}
+		// Wrap can leave a row too wide at a hyphen
+		wrapped := ansi.Hardwrap(ansi.Wrap(line, width, ""), width, true)
+		rows = append(rows, strings.Split(wrapped, "\n")...)
+	}
+	m.rows = append(m.rows, len(rows))
+	m.viewport.SetContent(strings.Join(rows, "\n"))
+}
+
+// rememberPlace finds the text at the top of the pane. If the user did not scroll after the last
+// resize, it keeps the place, because a new one would add a rounding error on each resize.
+func (m *Model) rememberPlace() {
+	if len(m.rows) == 0 || m.viewport.YOffset == m.place.offset {
+		return
+	}
+	top := min(m.viewport.YOffset, m.rows[len(m.rows)-1]-1)
+	line := sort.SearchInts(m.rows, top+1) - 1
+	height := m.rows[line+1] - m.rows[line]
+	m.place.line, m.place.part = line, float64(top-m.rows[line])/float64(height)
+}
+
+func (m *Model) restorePlace() {
+	if len(m.rows) == 0 || m.jsonText == "" {
+		return
+	}
+	height := m.rows[m.place.line+1] - m.rows[m.place.line]
+	m.viewport.SetYOffset(m.rows[m.place.line] + min(int(math.Round(m.place.part*float64(height))), height-1))
+	m.place.offset = m.viewport.YOffset
 }
 
 func (m *Model) SetTitle(title string) {
@@ -82,8 +139,14 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		margin := 3
 		m.style = m.style.Width(msg.Width - margin).Height(msg.Height - margin)
 		x, _ := m.style.GetFrameSize()
+		oldWidth := m.viewport.Width
 		m.viewport.Width = m.style.GetWidth() - x
-		m.viewport.Height = m.style.GetHeight() - lipgloss.Height(m.titleView())
+		m.viewport.Height = max(m.style.GetHeight()-lipgloss.Height(m.titleView()), 0)
+		m.rememberPlace()
+		if m.viewport.Width != oldWidth {
+			m.wrapText()
+		}
+		m.restorePlace()
 		log.Printf("JsonView msg: %#v", msg)
 		return m, nil
 
