@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -113,12 +114,17 @@ func main() {
 		os.Exit(1)
 	}
 	if finalModel, ok := finalModel.(model); ok {
-		if finalModel.isSlurp {
-			fmt.Printf("jq -s '%v%v'\n", finalModel.queryHist, finalModel.queryEval)
-		} else {
-			fmt.Printf("jq '%v%v'\n", finalModel.queryHist, finalModel.queryEval)
-		}
+		fmt.Println(jqCommand(finalModel.queryHist+finalModel.queryEval, finalModel.isSlurp))
 	}
+}
+
+// jqCommand returns a shell command that runs query.
+func jqCommand(query string, isSlurp bool) string {
+	command := "jq "
+	if isSlurp {
+		command = "jq -s "
+	}
+	return command + "'" + strings.ReplaceAll(query, "'", `'\''`) + "'"
 }
 
 func readStdinToFile(r io.Reader, dstPath string) error {
