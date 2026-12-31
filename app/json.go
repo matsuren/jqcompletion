@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -118,14 +119,22 @@ func GetUnnestedKeys(jsonData interface{}) ([]string, error) {
 	return slices.Compact(joinedPaths), nil
 }
 
+// bareKey matches the keys that jq accepts after a dot without quotes.
+var bareKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func JoinPath(v []interface{}) string {
 	joinedPath := ""
 	for _, path := range v {
-		switch path.(type) {
+		switch path := path.(type) {
 		case int:
 			joinedPath += "[]"
-		default:
-			joinedPath += fmt.Sprintf(".%v", path)
+		case string:
+			if bareKey.MatchString(path) {
+				joinedPath += "." + path
+			} else {
+				quoted, _ := gojq.Marshal(path) // never fails for a string
+				joinedPath += "." + string(quoted)
+			}
 		}
 	}
 	return joinedPath
