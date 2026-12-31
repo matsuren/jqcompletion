@@ -6,21 +6,10 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 )
-
-func TestFuzzyFind(t *testing.T) {
-	query := "banana"
-	candidates := []string{"apple", "banana", "cherry"}
-	expected := []string{"banana"}
-
-	result := FuzzyFind(query, candidates)
-
-	if !reflect.DeepEqual(result, expected) {
-		t.Errorf("FuzzyFind(%q, %v) = %v, want %v", query, candidates, result, expected)
-	}
-}
 
 func TestGetKeys(t *testing.T) {
 	input := map[string]interface{}{
@@ -51,43 +40,6 @@ func TestGetKeys(t *testing.T) {
 
 	// Use reflect.DeepEqual for comparison
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Got %v, want %v", got, want)
-	}
-}
-
-func TestGetUnnestedKeys(t *testing.T) {
-	input := map[string]interface{}{
-		"user": map[string]interface{}{
-			"name": "John",
-			"age":  30,
-		},
-		"status": "active",
-	}
-	want := []string{".status", ".user", ".user.age", ".user.name"}
-
-	got, err := GetUnnestedKeys(input)
-	// Check error cases
-	if err != nil {
-		t.Errorf("Got error: %v", err)
-		return
-	}
-
-	// Sort both slices for comparison
-	sort.Strings(got)
-	sort.Strings(want)
-
-	// Use reflect.DeepEqual for comparison
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Got %v, want %v", got, want)
-	}
-}
-
-func TestJoinPath(t *testing.T) {
-	input := []interface{}{"status", "user", 0, "id"}
-	want := ".status.user[].id"
-	got := JoinPath(input)
-
-	if got != want {
 		t.Errorf("Got %v, want %v", got, want)
 	}
 }
@@ -224,34 +176,6 @@ func TestRobustQueryJsonData3(t *testing.T) {
 	}
 	if !reflect.DeepEqual(jsonDataToStrings(got), jsonDataToStrings(want.result)) {
 		t.Errorf("Got %v, want %v", got, want.result)
-	}
-}
-
-func TestAddTryOperators(t *testing.T) {
-	data := []interface{}{
-		map[string]interface{}{
-			"name":  "Alice",
-			"items": []interface{}{map[string]interface{}{"id": float64(1)}},
-		},
-		map[string]interface{}{
-			"name": "Bob",
-		},
-	}
-
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{".[].name", ".[].name"},              // all objects have name, no ? needed
-		{".[].items[].id", ".[].items[]?.id"}, // items missing in Bob, ? after items[]
-		{".[].items[]", ".[].items[]?"},       // same for shorter path
-		{".[]", ".[]"},                        // top-level array, no error
-	}
-	for _, tt := range tests {
-		got := addTryOperators(tt.input, data)
-		if got != tt.want {
-			t.Errorf("addTryOperators(%q) = %q, want %q", tt.input, got, tt.want)
-		}
 	}
 }
 
@@ -409,11 +333,9 @@ func TestSuggestedPathsFindSpecialKeys(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.key, func(t *testing.T) {
 			data := map[string]interface{}{"outer": map[string]interface{}{tt.key: "found"}}
-			paths, err := GetUnnestedKeys(data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if want := []string{".outer", tt.want}; !reflect.DeepEqual(paths, want) {
+			paths := queriesOf(newCompletionEngine(data).Query("."))
+			slices.Sort(paths)
+			if want := []string{".", ".outer", tt.want}; !reflect.DeepEqual(paths, want) {
 				t.Fatalf("paths: got %q, want %q", paths, want)
 			}
 			gotQuery, got, _ := RobustQueryJsonData(tt.want, data)

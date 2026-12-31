@@ -25,15 +25,22 @@ var mainColor = lipgloss.Color("63")
 type (
 	SelectionChangedMsg string
 	queryRequestMsg     string
-	queryResponseMsg    []string
+	queryResponseMsg    []Suggestion
 )
 
 const (
 	debounceDuration = 100 * time.Millisecond
 )
 
+// Suggestion is a list row. Hint is shown after Query and is not part of it.
+type Suggestion struct {
+	Query string
+	Hint  string
+}
+
+// Engine finds the suggestions for a query. Query runs on a goroutine.
 type Engine interface {
-	Query(string) []string
+	Query(string) []Suggestion
 }
 
 func (m *Model) SetEngine(engine Engine) {
@@ -119,7 +126,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			if !ok {
 				return m, nil
 			}
-			m.queryInput.SetValue(string(selectedItem))
+			m.queryInput.SetValue(selectedItem.Query)
 			m.queryInput.CursorEnd()
 			log.Printf("queryview: KeyTab")
 			return m, performQuery(m.queryInput.Value(), m.engine)
@@ -130,7 +137,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 
 	case queryResponseMsg:
-		m.SetItems([]string(msg))
+		m.SetItems([]Suggestion(msg))
 		return m, m.selectionChanged()
 	}
 	var cmd tea.Cmd
@@ -147,8 +154,7 @@ func (m Model) queryInputView() string {
 	if lipgloss.Width(comment) > m.queryInput.Width {
 		comment = ansi.Truncate(comment, m.queryInput.Width, "") + ".."
 	}
-	commentStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "#9B9B9B", Light: "#5C5C5C"})
-	return m.styleForInput.Render(m.queryInput.View() + "\n" + commentStyle.Render(comment))
+	return m.styleForInput.Render(m.queryInput.View() + "\n" + hintStyle.Render(comment))
 }
 
 func (m Model) listView() string {
@@ -159,7 +165,7 @@ func (m Model) View() string {
 	return lipgloss.JoinVertical(lipgloss.Left, m.queryInputView(), m.listView())
 }
 
-func (m *Model) SetItems(items []string) {
+func (m *Model) SetItems(items []Suggestion) {
 	log.Println("Set items")
 	listItems := make([]list.Item, 0, len(items))
 	for _, listitem := range items {
@@ -175,7 +181,7 @@ func (m *Model) GetItems() []string {
 	listItems := make([]string, 0, len(items))
 	for _, listitem := range items {
 		listitem := listitem.(item)
-		listItems = append(listItems, string(listitem))
+		listItems = append(listItems, listitem.Query)
 	}
 	return listItems
 }
@@ -183,7 +189,7 @@ func (m *Model) GetItems() []string {
 func (m Model) SelectedValue() string {
 	selectedValue, ok := m.list.SelectedItem().(item)
 	if ok {
-		return string(selectedValue)
+		return selectedValue.Query
 	}
 	return ""
 }

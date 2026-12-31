@@ -52,7 +52,11 @@ func (m model) View() string {
 
 func initModel() model {
 	component := New()
-	component.SetItems(fakeData)
+	suggestions := make([]Suggestion, 0, len(fakeData))
+	for _, query := range fakeData {
+		suggestions = append(suggestions, Suggestion{Query: query})
+	}
+	component.SetItems(suggestions)
 	return model{component: component}
 }
 
@@ -123,25 +127,25 @@ func TestUITabCompletion(t *testing.T) {
 func TestLongRowKeepsWholeCharacters(t *testing.T) {
 	for width := 24; width < 30; width++ {
 		component := New()
-		component.SetItems([]string{".設定.地域.名前.住所.番号"})
+		component.SetItems([]Suggestion{{Query: ".設定.地域.名前.住所.番号", Hint: "[3]"}})
 		component, _ = component.Update(tea.WindowSizeMsg{Width: width, Height: 20})
 		view := component.View()
 		if !utf8.ValidString(view) || strings.ContainsRune(view, utf8.RuneError) {
 			t.Errorf("width %d: the row has a broken character", width)
 		}
-		if !strings.Contains(view, "番号") {
-			t.Errorf("width %d: the row lost its end", width)
+		if !strings.Contains(view, "番号  [3]") {
+			t.Errorf("width %d: the row lost its end or its hint", width)
 		}
 	}
 }
 
 type MockEngine struct{}
 
-func (e MockEngine) Query(query string) []string {
-	list := make([]string, 0, len(query))
-	list = append(list, "default 1")
+func (e MockEngine) Query(query string) []Suggestion {
+	list := make([]Suggestion, 0, len(query))
+	list = append(list, Suggestion{Query: "default 1", Hint: "[1]"})
 	for i := 0; i < len(query); i++ {
-		list = append(list, query[:i+1])
+		list = append(list, Suggestion{Query: query[:i+1]})
 	}
 	return list
 }

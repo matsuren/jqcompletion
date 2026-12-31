@@ -4,36 +4,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/itchyny/gojq"
-	"github.com/sahilm/fuzzy"
 )
-
-type KeySearchEngine struct {
-	keys []string
-}
-
-func (e KeySearchEngine) Query(query string) []string {
-	return FuzzyFind(query, e.keys)
-}
-
-func FuzzyFind(query string, candidates []string) []string {
-	if len(candidates) == 0 {
-		return nil
-	}
-	if query == "" {
-		return candidates
-	}
-	matches := fuzzy.Find(query, candidates)
-	result := make([]string, 0, len(matches))
-	for _, match := range matches {
-		result = append(result, match.Str)
-	}
-	return result
-}
 
 var (
 	logLevel = new(slog.LevelVar)
@@ -83,82 +57,6 @@ func GetKeys(jsonData interface{}) ([]string, error) {
 	}
 
 	return strKeys, nil
-}
-
-func GetUnnestedKeys(jsonData interface{}) ([]string, error) {
-	query, err := gojq.Parse(". | paths")
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse query: %w", err)
-	}
-
-	code, err := gojq.Compile(query)
-	if err != nil {
-		return nil, fmt.Errorf("failed to compile query: %w", err)
-	}
-
-	iter := code.Run(jsonData)
-	joinedPaths := make([]string, 0, 20)
-	for {
-		data, ok := iter.Next()
-		if !ok {
-			break
-		}
-		if err, ok := data.(error); ok {
-			return nil, fmt.Errorf("got error: %v", err)
-		}
-		switch v := data.(type) {
-		case []interface{}:
-			joinedPaths = append(joinedPaths, JoinPath(v))
-		default:
-			return nil, fmt.Errorf("wrong data type: %T", v)
-		}
-	}
-
-	// Remove duplicate
-	slices.Sort(joinedPaths)
-	return slices.Compact(joinedPaths), nil
-}
-
-// bareKey matches the keys that jq accepts after a dot without quotes.
-var bareKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-func JoinPath(v []interface{}) string {
-	joinedPath := ""
-	for _, path := range v {
-		switch path := path.(type) {
-		case int:
-			joinedPath += "[]"
-		case string:
-			if bareKey.MatchString(path) {
-				joinedPath += "." + path
-			} else {
-				quoted, _ := gojq.Marshal(path) // never fails for a string
-				joinedPath += "." + string(quoted)
-			}
-		}
-	}
-	return joinedPath
-}
-
-// addTryOperators adds ? after each [] in key that produces an iteration error on jsonData.
-// For example, .[].orders[].id becomes .[].orders[]?.id if .orders is missing in some elements.
-func addTryOperators(key string, jsonData interface{}) string {
-	var result strings.Builder
-	i := 0
-	for i < len(key) {
-		if i+1 < len(key) && key[i] == '[' && key[i+1] == ']' {
-			result.WriteString("[]")
-			// Check if the prefix up to this [] produces an iteration error
-			if hasIterationError(key[:i+2], jsonData) {
-				result.WriteByte('?')
-			}
-			i += 2
-		} else {
-			result.WriteByte(key[i])
-			i++
-		}
-	}
-	return result.String()
 }
 
 // hasIterationError checks if running queryStr on jsonData produces any iteration error

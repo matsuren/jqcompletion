@@ -12,11 +12,11 @@ import (
 
 type MockEngine struct{}
 
-func (e MockEngine) Query(query string) []string {
-	list := make([]string, 0, len(query))
-	list = append(list, "default 1")
+func (e MockEngine) Query(query string) []queryview.Suggestion {
+	list := make([]queryview.Suggestion, 0, len(query))
+	list = append(list, queryview.Suggestion{Query: "default 1", Hint: "[1]"})
 	for i := 0; i < len(query); i++ {
-		list = append(list, query[:i+1])
+		list = append(list, queryview.Suggestion{Query: query[:i+1]})
 	}
 	return list
 }
