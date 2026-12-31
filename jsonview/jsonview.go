@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -16,8 +17,14 @@ type Model struct {
 	jsonData interface{}
 }
 
+var pagingKeysOnly = viewport.KeyMap{
+	PageDown: key.NewBinding(key.WithKeys("pgdown")),
+	PageUp:   key.NewBinding(key.WithKeys("pgup")),
+}
+
 func New(width, height int) Model {
 	v := viewport.New(width, height)
+	v.KeyMap = pagingKeysOnly
 	return Model{
 		viewport: v,
 		style: lipgloss.NewStyle().
@@ -47,6 +54,7 @@ func (m *Model) SetJsonData(jsonData interface{}) error {
 	}
 	log.Println("Start SetContent")
 	m.viewport.SetContent(string(resultBytes))
+	m.viewport.GotoTop()
 	log.Println("Done SetJsonDataInView")
 
 	// Save jsonData for getter
