@@ -86,6 +86,10 @@ Type `/` and a part of the value. Each suggestion is a query that selects the ar
 
 The search ignores case and does not find `null`. It shows up to 500 suggestions, with whole matches first. For a text longer than 60 characters, the query checks only the part that you typed, such as `contains("timeout")`.
 
+### Long numbers
+
+The app shows long numbers, such as IDs, with their exact digits. It also calculates with them exactly, but jq 1.7 rounds the result of a calculation. For example, `.id + 1` can give a different last digit in jq. jq 1.7 also rounds a long negative number in a comparison such as `.id == -1234567890123456789`. After Ctrl+S, a calculated long number continues with the digits that the app shows, but jq keeps its unrounded result.
+
 ## Inspiration
 
 I got inspirations from the followings:

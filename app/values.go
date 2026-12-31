@@ -163,7 +163,8 @@ func (f foundValue) query(matched string) string {
 	}
 
 	records, field, value := joinSteps(steps[:record+1]), joinSteps(steps[record+1:]), literal(f.value)
-	isPart := matched != "" && len([]rune(f.text)) > maxWholeText
+	_, isString := f.value.(string)
+	isPart := isString && matched != "" && len([]rune(f.text)) > maxWholeText
 	var condition string
 	switch {
 	case isPart && isList:
