@@ -24,22 +24,36 @@ const maxTypeColumn = 24
 type treeEntry struct {
 	label string
 	node  *pathNode
+	steps []string
 }
 
-func keyTree(values []interface{}) string {
+type treeLine struct {
+	text  string
+	steps []string
+}
+
+func treeText(lines []treeLine) string {
+	texts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		texts = append(texts, line.text)
+	}
+	return strings.Join(texts, "\n")
+}
+
+func keyTree(values []interface{}) []treeLine {
 	root := &pathNode{}
 	for _, v := range values {
 		root.add(v)
 	}
-	var lines []string
+	var lines []treeLine
 	if typeName := root.typeName(); typeName != "" {
-		lines = append(lines, typeName)
+		lines = append(lines, treeLine{text: typeName})
 	}
-	return strings.Join(root.appendTree(lines, ""), "\n")
+	return root.appendTree(lines, "", nil)
 }
 
-func (n *pathNode) appendTree(lines []string, indent string) []string {
-	entries := n.treeEntries()
+func (n *pathNode) appendTree(lines []treeLine, indent string, steps []string) []treeLine {
+	entries := n.treeEntries(steps)
 	typeColumn := 0
 	for _, entry := range entries {
 		typeColumn = max(typeColumn, lipgloss.Width(entry.label))
@@ -50,30 +64,33 @@ func (n *pathNode) appendTree(lines []string, indent string) []string {
 		if i == len(entries)-1 {
 			branch, childIndent = "└ ", "  "
 		}
-		line := indent + branch + entry.label
+		text := indent + branch + entry.label
 		if typeName := entry.node.typeName(); typeName != "" {
-			line += strings.Repeat(" ", max(typeColumn-lipgloss.Width(entry.label), 0)+2) + typeName
+			text += strings.Repeat(" ", max(typeColumn-lipgloss.Width(entry.label), 0)+2) + typeName
 		}
-		lines = entry.node.appendTree(append(lines, line), indent+childIndent)
+		lines = append(lines, treeLine{text, entry.steps})
+		lines = entry.node.appendTree(lines, indent+childIndent, entry.steps)
 	}
 	return lines
 }
 
-func (n *pathNode) treeEntries() []treeEntry {
+func (n *pathNode) treeEntries(steps []string) []treeEntry {
 	var entries []treeEntry
 	for key, field := range n.fields {
-		label := strings.TrimPrefix(fieldAccess(key), ".")
+		access := fieldAccess(key)
+		label := strings.TrimPrefix(access, ".")
 		if field.count < n.objects {
 			label += "?"
 		}
-		entries = append(entries, treeEntry{label, field})
+		entries = append(entries, treeEntry{label, field, slices.Concat(steps, []string{access})})
 	}
 	slices.SortFunc(entries, func(a, b treeEntry) int { return strings.Compare(a.label, b.label) })
 	if n.element != nil {
-		itemEntries := n.element.treeEntries()
+		itemSteps := slices.Concat(steps, []string{"[]"})
+		itemEntries := n.element.treeEntries(itemSteps)
 		mixesObjectAndItemKeys := len(entries) > 0 && len(itemEntries) > 0
 		if mixesObjectAndItemKeys {
-			return append(entries, treeEntry{"[]", n.element})
+			return append(entries, treeEntry{"[]", n.element, itemSteps})
 		}
 		return append(entries, itemEntries...)
 	}

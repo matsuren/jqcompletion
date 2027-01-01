@@ -110,9 +110,24 @@ func (m *Model) rememberPlace() {
 		return
 	}
 	top := min(m.viewport.YOffset, m.rows[len(m.rows)-1]-1)
-	line := sort.SearchInts(m.rows, top+1) - 1
+	line := m.lineOfRow(top)
 	height := m.rows[line+1] - m.rows[line]
 	m.place.line, m.place.part = line, float64(top-m.rows[line])/float64(height)
+}
+
+func (m Model) lineOfRow(row int) int {
+	return sort.SearchInts(m.rows, row+1) - 1
+}
+
+// LineAt returns the line of the text at x, y, which start at the top left corner of the pane.
+// ok is false if there is no line, for example on the border or the title.
+func (m Model) LineAt(x, y int) (line int, ok bool) {
+	column := x - m.style.GetBorderLeftSize()
+	paneRow := y - m.style.GetBorderTopSize() - lipgloss.Height(m.titleView())
+	isInText := column >= 0 && column < m.style.GetWidth() && paneRow >= 0 && paneRow < m.viewport.Height
+	line = m.lineOfRow(m.viewport.YOffset + paneRow)
+	isAfterEnd := line >= len(m.rows)-1
+	return line, isInText && !isAfterEnd
 }
 
 func (m *Model) restorePlace() {
