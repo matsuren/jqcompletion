@@ -188,27 +188,6 @@ func QueryJsonData(queryStr string, jsonData interface{}) (interface{}, error) {
 	return joinResults(results), nil
 }
 
-// historyQuery returns a jq query that gives the output of queryStr as one value.
-// It fails if queryStr causes any error, because jq stops at the first one.
-func historyQuery(queryStr string, jsonData interface{}) (string, error) {
-	if hasIterationError(queryStr, jsonData) {
-		return "", fmt.Errorf("query has errors: %s", queryStr)
-	}
-	results, err := runQuery(context.Background(), queryStr, jsonData)
-	if err != nil {
-		return "", err
-	}
-	query, err := gojq.Parse(queryStr)
-	if err != nil {
-		return "", fmt.Errorf("failed to parse query: %w", err)
-	}
-	// String leaves out comments, which would hide the text that follows the query
-	if len(results) == 1 {
-		return query.String(), nil
-	}
-	return "[" + query.String() + "]", nil
-}
-
 func RobustQueryJsonData(ctx context.Context, queryStr string, jsonData interface{}) (evaluated string, output interface{}, count int) {
 	for _, query := range generateQueryCandidates(queryStr, jsonData) {
 		results, err := runQuery(ctx, query, jsonData)

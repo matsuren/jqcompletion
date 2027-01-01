@@ -108,7 +108,7 @@ func Main(version, commit, date string) {
 		os.Exit(1)
 	}
 	if finalModel, ok := finalModel.(model); ok {
-		fmt.Println(jqCommand(finalModel.queryHist+finalModel.queryEval, finalModel.isSlurp))
+		fmt.Println(jqCommand(finalModel.queryEval, finalModel.isSlurp))
 	}
 }
 

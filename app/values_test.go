@@ -261,27 +261,6 @@ func TestEnterEvaluatesTheValueImmediately(t *testing.T) {
 	}
 }
 
-func TestCtrlSEndsTheValueSearch(t *testing.T) {
-	t.Setenv("EDITOR", "true")
-	m := initializeModel()
-	m.SetJsonData(parseJson(t, shop))
-	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(100, 40))
-	time.Sleep(100 * time.Millisecond)
-	tm.Type("/ben")
-	time.Sleep(300 * time.Millisecond)
-	tm.Send(tea.KeyMsg{Type: tea.KeyCtrlS})
-	time.Sleep(300 * time.Millisecond)
-	tm.Type(".age")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	if err := tm.Quit(); err != nil {
-		t.Fatal(err)
-	}
-	final := finalModel(t, tm)
-	if got, want := final.queryHist+final.queryEval, `.users[] | select(.name == "Ben")|.age`; got != want {
-		t.Errorf("printed query = %q, want %q", got, want)
-	}
-}
-
 func TestCancelledSearchDoesNotEmptyTheList(t *testing.T) {
 	m := initializeModel()
 	m.jsonKeyView.SetEngine(newSlowValueEngine([]interface{}{"x"}, 200*time.Millisecond))
@@ -295,32 +274,6 @@ func TestCancelledSearchDoesNotEmptyTheList(t *testing.T) {
 	}
 	if got, want := m.jsonKeyView.GetItems(), []string{`.[] | select(. == "x")`}; !slices.Equal(got, want) {
 		t.Errorf("rows = %q, want %q", got, want)
-	}
-}
-
-func TestCtrlSKeepsASearchWithoutResult(t *testing.T) {
-	t.Setenv("EDITOR", "true")
-	m := initializeModel()
-	m.SetJsonData(parseJson(t, shop))
-	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(100, 40))
-	time.Sleep(100 * time.Millisecond)
-	tm.Type(".config")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	tm.Send(tea.KeyMsg{Type: tea.KeyCtrlU})
-	tm.Type("/osaka")
-	time.Sleep(300 * time.Millisecond)
-	tm.Send(tea.KeyMsg{Type: tea.KeyCtrlS})
-	time.Sleep(300 * time.Millisecond)
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	if err := tm.Quit(); err != nil {
-		t.Fatal(err)
-	}
-	final := finalModel(t, tm)
-	if got := final.jsonKeyView.CurrentQuery(); got != "/osaka" {
-		t.Errorf("input = %q, want /osaka", got)
-	}
-	if got := final.queryHist + final.queryEval; got != ".config|." {
-		t.Errorf("printed query = %q, want .config|.", got)
 	}
 }
 
@@ -368,28 +321,5 @@ func TestNewDataReplacesARunningSearch(t *testing.T) {
 	}
 	if got, want := m.jsonKeyView.GetItems(), []string{`.[] | select(. == "new x")`}; !slices.Equal(got, want) {
 		t.Errorf("rows = %q, want %q", got, want)
-	}
-}
-
-func TestCtrlSSavesTheHighlightedValue(t *testing.T) {
-	m := initializeModel()
-	m.SetJsonData(parseJson(t, shop))
-	m = m.UpdateJsonOutputViewByQuery(".config")
-	m.jsonKeyView.SetQuery("/ben")
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
-	if got, want := updated.(model).queryHist, `.users[] | select(.name == "Ben")|`; got != want {
-		t.Errorf("history = %q, want %q", got, want)
-	}
-}
-
-func TestCtrlSRefusesAValueWithoutResult(t *testing.T) {
-	m := initializeModel()
-	m.SetJsonData(parseJson(t, shop))
-	m = m.UpdateJsonOutputViewByQuery(".config")
-	m.jsonKeyView.SetEngine(slowEngine{0}) // its row .found has no result
-	m.jsonKeyView.SetQuery("/ben")
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
-	if got := updated.(model).queryHist; got != "" || cmd != nil {
-		t.Errorf("history = %q, want nothing saved", got)
 	}
 }
