@@ -9,13 +9,32 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 var errEmptyInput = fmt.Errorf("empty input")
 
-type editorFinishedMsg struct {
-	tempJsonPath string
-	err          error
+type editorClosedMsg struct {
+	err error
+}
+
+// viewInEditor opens a temporary read-only copy of jsonData.
+func viewInEditor(jsonData interface{}) tea.Cmd {
+	jsonPath, err := getTempJsonPath()
+	if err == nil {
+		err = SaveJsonToFile(jsonPath, jsonData)
+	}
+	closed := func(err error) tea.Msg {
+		_ = os.Remove(jsonPath)
+		return editorClosedMsg{err}
+	}
+	if err != nil {
+		return func() tea.Msg { return closed(err) }
+	}
+	openEditor := tea.ExecProcess(editorFileExecCmd(jsonPath, true), closed)
+	// Bubble Tea turns the mouse off for the editor and does not turn it on again
+	return tea.Sequence(openEditor, tea.EnableMouseCellMotion)
 }
 
 func editFileExecCmd(filepath string) *exec.Cmd {

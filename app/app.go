@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -60,13 +59,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.drawOutput(m.jsonOutputView.GetJsonData())
 			return m, nil
 		case tea.KeyCtrlS:
-			return m, readOnlyFileExecTeaCmd(m.jsonOutputView.GetJsonData())
+			return m, viewInEditor(m.jsonOutputView.GetJsonData())
 		}
-	case editorFinishedMsg:
+	case editorClosedMsg:
+		comment := m.queryEval
 		if msg.err != nil {
-			panic(msg.err)
+			comment = fmt.Sprintf("Editor failed: %v", msg.err)
 		}
-		_ = os.Remove(msg.tempJsonPath)
+		m.jsonKeyView.SetComment(comment)
 		return m, nil
 	}
 
@@ -93,26 +93,6 @@ func (m model) acceptValue() (model, tea.Cmd) {
 		m = m.UpdateJsonOutputViewByQuery(m.jsonKeyView.CurrentQuery())
 	}
 	return m, cmd
-}
-
-func readOnlyFileExecTeaCmd(jsonData interface{}) tea.Cmd {
-	// Save jsonFile and view in editor
-	jsonPath, err := getTempJsonPath()
-	if err != nil {
-		panic(err)
-	}
-	err = SaveJsonToFile(jsonPath, jsonData)
-	if err != nil {
-		panic(err)
-	}
-	cmd := editorFileExecCmd(jsonPath, true)
-
-	// Open editor
-	openEditor := tea.ExecProcess(cmd, func(err error) tea.Msg {
-		return editorFinishedMsg{tempJsonPath: jsonPath, err: err}
-	})
-	// Bubble Tea turns the mouse off for the editor and does not turn it on again
-	return tea.Sequence(openEditor, tea.EnableMouseCellMotion)
 }
 
 func (m model) UpdateJsonOutputViewByQuery(query string) model {

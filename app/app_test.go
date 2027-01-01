@@ -186,6 +186,44 @@ func TestCtrlSOnlyShowsTheOutput(t *testing.T) {
 	}
 }
 
+func TestAppContinuesAfterAnEditorFailure(t *testing.T) {
+	tests := []struct {
+		name    string
+		tempDir string
+		editor  string
+		want    string
+	}{
+		{"editor exits with an error", t.TempDir(), "false", "Editor failed: exit status 1"},
+		{"no temporary file", "/no/such/folder", "true", "Editor failed: open /no/such/folder"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workingTempDir := t.TempDir()
+			t.Setenv("EDITOR", tt.editor)
+			t.Setenv("TMPDIR", tt.tempDir)
+			m := initializeModel()
+			m.SetJsonData(parseJson(t, shop))
+			tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(120, 40))
+			time.Sleep(100 * time.Millisecond) // Wait for model initialization
+			tm.Send(tea.KeyMsg{Type: tea.KeyCtrlS})
+			teatest.WaitFor(t, tm.Output(), func(output []byte) bool {
+				return strings.Contains(string(output), tt.want)
+			}, teatest.WithDuration(3*time.Second))
+
+			t.Setenv("EDITOR", "true")
+			t.Setenv("TMPDIR", workingTempDir)
+			tm.Send(tea.KeyMsg{Type: tea.KeyCtrlS})
+			time.Sleep(300 * time.Millisecond) // Wait for the editor to close
+			if err := tm.Quit(); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(finalModel(t, tm).View(), "Editor failed") {
+				t.Error("the message stays after the editor works again")
+			}
+		})
+	}
+}
+
 func TestMouseWorksAfterCtrlS(t *testing.T) {
 	const enableMouse = "\x1b[?1002h"
 	t.Setenv("EDITOR", "true")
