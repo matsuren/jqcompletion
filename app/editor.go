@@ -25,6 +25,9 @@ func viewInEditor(jsonData interface{}) tea.Cmd {
 	if err == nil {
 		err = SaveJsonToFile(jsonPath, jsonData)
 	}
+	if err == nil {
+		err = os.Chmod(jsonPath, 0o400)
+	}
 	closed := func(err error) tea.Msg {
 		_ = os.Remove(jsonPath)
 		return editorClosedMsg{err}
@@ -32,26 +35,17 @@ func viewInEditor(jsonData interface{}) tea.Cmd {
 	if err != nil {
 		return func() tea.Msg { return closed(err) }
 	}
-	openEditor := tea.ExecProcess(editorFileExecCmd(jsonPath, true), closed)
+	openEditor := tea.ExecProcess(editorFileExecCmd(jsonPath), closed)
 	// Bubble Tea turns the mouse off for the editor and does not turn it on again
 	return tea.Sequence(openEditor, tea.EnableMouseCellMotion)
 }
 
-func editFileExecCmd(filepath string) *exec.Cmd {
-	return editorFileExecCmd(filepath, false)
-}
-
-func editorFileExecCmd(filepath string, readOnly bool) *exec.Cmd {
+func editorFileExecCmd(filepath string) *exec.Cmd {
 	editor := os.Getenv("EDITOR")
 	if editor == "" {
 		editor = "vim"
 	}
-	var c *exec.Cmd
-	if readOnly && (editor == "vim" || editor == "nvim") {
-		c = exec.Command(editor, "-R", filepath)
-	} else {
-		c = exec.Command(editor, filepath)
-	}
+	c := exec.Command(editor, filepath)
 	c.Stdin = os.Stdin
 	c.Stdout = os.Stdout
 	return c

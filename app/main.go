@@ -69,7 +69,7 @@ func Main(version, commit, date string) {
 			os.Exit(1)
 		}
 	} else if len(args) == 0 {
-		cmd := editFileExecCmd(jsonPath)
+		cmd := editorFileExecCmd(jsonPath)
 		err := cmd.Run()
 		if err != nil {
 			fmt.Print(err)

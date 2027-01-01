@@ -170,6 +170,13 @@ func TestCtrlSOnlyShowsTheOutput(t *testing.T) {
 			if got := parseJson(t, string(content)); !reflect.DeepEqual(got, want) {
 				t.Errorf("the editor received %v, want %v", got, want)
 			}
+			info, err := os.Stat(received)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode()&0o222 != 0 {
+				t.Errorf("the editor received a file with mode %v, want no write permission", info.Mode())
+			}
 			if got := final.jsonOutputView.GetJsonData(); !reflect.DeepEqual(got, want) {
 				t.Errorf("output = %v, want %v", got, want)
 			}
