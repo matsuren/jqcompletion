@@ -76,6 +76,9 @@ func TestCtrlTSwitchesTheOutputOnly(t *testing.T) {
 	resized, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m = resized.(model).UpdateJsonOutputViewByQuery(".users")
 	asJson := m.View()
+	if strings.Contains(asJson, "KEY TREE") {
+		t.Error("the JSON has the label of the tree")
+	}
 	pressCtrlT := func() {
 		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlT})
 		m = updated.(model)
@@ -83,7 +86,7 @@ func TestCtrlTSwitchesTheOutputOnly(t *testing.T) {
 
 	pressCtrlT()
 	view := m.View()
-	for _, want := range []string{"array, 3 items", "├ age   number", "└ tags  [0..3] string"} {
+	for _, want := range []string{"KEY TREE  array, 3 items", "├ age   number", "└ tags  [0..3] string"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the tree of .users does not show %q:\n%s", want, view)
 		}
@@ -113,7 +116,7 @@ func TestCtrlTKeepsTheErrorOfAQuery(t *testing.T) {
 	resized, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m = resized.(model).showOutput("", errors.New("the query failed"), 0)
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlT})
-	if view := updated.View(); !strings.Contains(view, "the query failed") || !strings.Contains(view, "├ ") {
+	if view := updated.View(); !strings.Contains(view, "KEY TREE  the query failed") || !strings.Contains(view, "├ ") {
 		t.Errorf("want the error above the tree:\n%s", view)
 	}
 }

@@ -61,7 +61,7 @@ If the file has a top-level key with the name of a builtin, such as `keys`, the 
 
 ### Key tree
 
-Ctrl+t shows the structure of the output without its values. Ctrl+t does not change the query. For `data/sample.json`:
+Ctrl+t shows the structure of the output without its values. The title then starts with `KEY TREE`. Ctrl+t does not change the query. For `data/sample.json`:
 
 ```
 ├ details  [3]

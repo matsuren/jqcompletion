@@ -145,7 +145,7 @@ func (m *model) drawOutput(jsonData interface{}) {
 	}
 	if m.showsKeyTree {
 		m.treeLines = keyTree(m.outputValues())
-		m.jsonOutputView.ShowText(treeText(m.treeLines))
+		m.jsonOutputView.ShowText("KEY TREE", treeText(m.treeLines))
 	}
 }
 

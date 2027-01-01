@@ -30,7 +30,10 @@ type Model struct {
 	rows     []int // the first row of each line of text, and the number of rows
 	place    place
 	title    string
+	label    string
 }
+
+var mainColor = lipgloss.Color("63")
 
 var pagingKeysOnly = viewport.KeyMap{
 	PageDown: key.NewBinding(key.WithKeys("pgdown")),
@@ -68,7 +71,7 @@ func (m *Model) SetJsonData(jsonData interface{}) error {
 		return fmt.Errorf("json.MarshalIndent failed: %w", err)
 	}
 	log.Println("Start SetContent")
-	m.ShowText(string(resultBytes))
+	m.ShowText("", string(resultBytes))
 	log.Println("Done SetJsonDataInView")
 
 	// Save jsonData for getter
@@ -76,7 +79,9 @@ func (m *Model) SetJsonData(jsonData interface{}) error {
 	return nil
 }
 
-func (m *Model) ShowText(text string) {
+// ShowText replaces the text. The label before the title tells what the text is, if it is not the JSON.
+func (m *Model) ShowText(label, text string) {
+	m.label = label
 	m.text = text
 	m.wrapText()
 	m.viewport.GotoTop()
@@ -180,7 +185,12 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 }
 
 func (m Model) titleView() string {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color("63")).MaxWidth(m.viewport.Width).Render(m.title)
+	title := lipgloss.NewStyle().Foreground(mainColor).Render(m.title)
+	if m.label != "" {
+		label := lipgloss.NewStyle().Foreground(lipgloss.Color("230")).Background(mainColor).Bold(true).Padding(0, 1)
+		title = label.Render(m.label) + " " + title
+	}
+	return lipgloss.NewStyle().MaxWidth(m.viewport.Width).Render(title)
 }
 
 func (m Model) View() string {
