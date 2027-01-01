@@ -89,7 +89,7 @@ func TestCtrlTSwitchesTheOutputOnly(t *testing.T) {
 		t.Error("the tree shows a value")
 	}
 	if got := len(m.jsonOutputView.GetJsonData().([]interface{})); got != 3 || m.queryEval != ".users" {
-		t.Errorf("Ctrl+S would save %d items of %s, want 3 items of .users", got, m.queryEval)
+		t.Errorf("Ctrl+S would show %d items of %s, want 3 items of .users", got, m.queryEval)
 	}
 
 	m = m.UpdateJsonOutputViewByQuery(".users[]")

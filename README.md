@@ -88,7 +88,7 @@ The search ignores case and does not find `null`. It shows up to 500 suggestions
 
 ### Long numbers
 
-The app shows long numbers, such as IDs, with their exact digits. It also calculates with them exactly, but jq 1.7 rounds the result of a calculation. For example, `.id + 1` can give a different last digit in jq. jq 1.7 also rounds a long negative number in a comparison such as `.id == -1234567890123456789`. After Ctrl+S, a calculated long number continues with the digits that the app shows, but jq keeps its unrounded result.
+The app shows long numbers, such as IDs, with their exact digits. It also calculates with them exactly, but jq 1.7 rounds the result of a calculation. For example, `.id + 1` can give a different last digit in jq. jq 1.7 also rounds a long negative number in a comparison such as `.id == -1234567890123456789`.
 
 ## Inspiration
 

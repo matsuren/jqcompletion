@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -21,7 +20,6 @@ type model struct {
 	outputCount    int
 	showsKeyTree   bool
 	queryEval      string
-	queryHist      string
 	isSlurp        bool
 }
 
@@ -61,45 +59,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.drawOutput(m.jsonOutputView.GetJsonData())
 			return m, nil
 		case tea.KeyCtrlS:
-			isValue := false
-			if m.isValueSearch() {
-				m, _ = m.acceptValue()
-				isValue = !m.isValueSearch()
-				if isValue && m.queryEval != m.jsonKeyView.CurrentQuery() {
-					m.jsonKeyView.SetComment("Not saved: the query has no result")
-					return m, nil
-				}
-			}
-			// Reload based on current query
-			if m.queryEval != "." {
-				query, err := historyQuery(m.queryEval, m.rawJsonData)
-				if err != nil {
-					m.jsonKeyView.SetComment("Not saved: add ? to skip errors")
-					return m, nil
-				}
-				m.queryHist += query + "|"
-			}
-			if isValue {
-				// The new data is the result of the search
-				m.jsonKeyView.SetQuery("")
-			}
-			return m, readOnlyFileExecTeaCmd(m.jsonOutputView.GetJsonData())
+			return m, viewInEditor(m.jsonOutputView.GetJsonData())
 		}
-	case editorFinishedMsg:
+	case editorClosedMsg:
+		comment := m.queryEval
 		if msg.err != nil {
-			panic(msg.err)
+			comment = fmt.Sprintf("Editor failed: %v", msg.err)
 		}
-		defer func() { _ = os.Remove(msg.tempJsonPath) }()
-		jsonData, _, err := LoadJsonFile(msg.tempJsonPath)
-		if err != nil {
-			panic(err)
-		}
-		m.SetJsonData(jsonData)
-		m.queryEval = "."
-		if m.isValueSearch() {
-			return m, m.jsonKeyView.RefreshSuggestions()
-		}
-		return m, m.Init()
+		m.jsonKeyView.SetComment(comment)
+		return m, nil
 	}
 
 	var cmd tea.Cmd
@@ -127,26 +95,6 @@ func (m model) acceptValue() (model, tea.Cmd) {
 	return m, cmd
 }
 
-func readOnlyFileExecTeaCmd(jsonData interface{}) tea.Cmd {
-	// Save jsonFile and view in editor
-	jsonPath, err := getTempJsonPath()
-	if err != nil {
-		panic(err)
-	}
-	err = SaveJsonToFile(jsonPath, jsonData)
-	if err != nil {
-		panic(err)
-	}
-	cmd := editorFileExecCmd(jsonPath, true)
-
-	// Open editor
-	openEditor := tea.ExecProcess(cmd, func(err error) tea.Msg {
-		return editorFinishedMsg{tempJsonPath: jsonPath, err: err}
-	})
-	// Bubble Tea turns the mouse off for the editor and does not turn it on again
-	return tea.Sequence(openEditor, tea.EnableMouseCellMotion)
-}
-
 func (m model) UpdateJsonOutputViewByQuery(query string) model {
 	ctx, cancel := context.WithTimeout(context.Background(), outputLimit)
 	defer cancel()
@@ -160,7 +108,7 @@ func (m model) showOutput(evaluated string, jsonData interface{}, count int) mod
 	}
 	m.queryEval = evaluated
 	m.setOutput(jsonData, count)
-	m.jsonKeyView.SetComment(m.queryHist + m.queryEval)
+	m.jsonKeyView.SetComment(m.queryEval)
 	return m
 }
 

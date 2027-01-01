@@ -1,11 +1,11 @@
 package app
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -119,85 +119,115 @@ func TestAppUISampleDataTypeEnter(t *testing.T) {
 	}
 }
 
-func TestCtrlSKeepsPrintedQueryValid(t *testing.T) {
-	const input = `{"users": [{"name": "Miles", "pets": ["cat", "dog"]}, {"name": "Bob", "pets": ["owl"]}]}`
+func TestCtrlSOnlyShowsTheOutput(t *testing.T) {
 	tests := []struct {
 		name      string
-		saved     []string
-		last      string
-		wantQuery string
-		wantJson  string
+		typed     string
+		evaluated string
+		output    string
 	}{
-		{"multiple results", []string{".users[]"}, ".[].name", "[.users[]]|.[].name", `["Miles","Bob"]`},
-		{"single array result", []string{".users"}, ".[].name", ".users|.[].name", `["Miles","Bob"]`},
-		{"single object result", []string{".users[0]"}, ".name", ".users[0]|.name", `"Miles"`},
-		{"saved twice", []string{".users[]", ".[].pets"}, ".[0]", "[.users[]]|[.[].pets]|.[0]", `["cat","dog"]`},
+		{"query", ".users[].name", ".users[].name", `["Aiko", "Ben", "Chika"]`},
+		{"value search", "/ben", `.users[] | select(.name == "Ben")`, `{"name": "Ben", "age": 24, "tags": []}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("EDITOR", "true")
-			var original interface{}
-			if err := json.Unmarshal([]byte(input), &original); err != nil {
+			scriptDir, tempDir := t.TempDir(), t.TempDir()
+			editor, received := filepath.Join(scriptDir, "editor"), filepath.Join(scriptDir, "received")
+			script := fmt.Sprintf("#!/bin/sh\ncp -p \"$1\" '%s'\nchmod 600 \"$1\"\necho '{\"changed\": 1}' > \"$1\"\n", received)
+			if err := os.WriteFile(editor, []byte(script), 0o700); err != nil {
 				t.Fatal(err)
 			}
+			t.Setenv("EDITOR", editor)
+			t.Setenv("TMPDIR", tempDir)
 			m := initializeModel()
-			m.SetJsonData(original)
+			m.SetJsonData(parseJson(t, shop))
 			tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(100, 40))
-			time.Sleep(time.Millisecond * 100) // Wait for model initialization
+			tm.Type(tt.typed)
+			time.Sleep(300 * time.Millisecond) // Wait for debounceDuration
 
-			enterQuery := func(query string) {
-				tm.Send(tea.KeyMsg{Type: tea.KeyCtrlU})
-				tm.Type(query)
-				time.Sleep(time.Millisecond * 300) // Wait for debounceDuration
-				tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
+			tm.Send(tea.KeyMsg{Type: tea.KeyCtrlS})
+			isClosed := func() bool {
+				_, err := os.Stat(received)
+				left, _ := os.ReadDir(tempDir)
+				return err == nil && len(left) == 0
 			}
-			for _, query := range tt.saved {
-				enterQuery(query)
-				tm.Send(tea.KeyMsg{Type: tea.KeyCtrlS})
-				time.Sleep(time.Millisecond * 300) // Wait for the editor to exit and the file to load
+			for deadline := time.Now().Add(3 * time.Second); !isClosed(); time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the editor did not get the file, or the file is still there")
+				}
 			}
-			enterQuery(tt.last)
+			time.Sleep(100 * time.Millisecond) // A wrong reaction to the closed editor needs time to occur
 			if err := tm.Quit(); err != nil {
 				t.Fatal(err)
 			}
-			final := tm.FinalModel(t, teatest.WithFinalTimeout(time.Second)).(model)
+			final := finalModel(t, tm)
 
-			printed := final.queryHist + final.queryEval
-			if printed != tt.wantQuery {
-				t.Errorf("printed query: got %s, want %s", printed, tt.wantQuery)
-			}
-			var want interface{}
-			if err := json.Unmarshal([]byte(tt.wantJson), &want); err != nil {
+			want := parseJson(t, tt.output)
+			content, err := os.ReadFile(received)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if got := final.jsonOutputView.GetJsonData(); !reflect.DeepEqual(got, want) {
-				t.Errorf("displayed: got %v, want %v", got, want)
+			if got := parseJson(t, string(content)); !reflect.DeepEqual(got, want) {
+				t.Errorf("the editor received %v, want %v", got, want)
 			}
-			if got, err := QueryJsonData(printed, original); err != nil || !reflect.DeepEqual(got, want) {
-				t.Errorf("printed query on the original data: got %v (err %v), want %v", got, err, want)
+			info, err := os.Stat(received)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode()&0o222 != 0 {
+				t.Errorf("the editor received a file with mode %v, want no write permission", info.Mode())
+			}
+			if got := final.jsonOutputView.GetJsonData(); !reflect.DeepEqual(got, want) {
+				t.Errorf("output = %v, want %v", got, want)
+			}
+			if got := final.jsonKeyView.CurrentQuery(); got != tt.typed {
+				t.Errorf("input = %q, want %q", got, tt.typed)
+			}
+			if got := final.queryEval; got != tt.evaluated {
+				t.Errorf("evaluated = %q, want %q", got, tt.evaluated)
+			}
+			if got := final.jsonKeyView.SelectedValue(); got != tt.evaluated {
+				t.Errorf("highlighted row = %q, want %q", got, tt.evaluated)
 			}
 		})
 	}
 }
 
-func TestCtrlSRefusesQueryWithErrors(t *testing.T) {
-	m := initializeModel()
-	m.SetJsonData([]interface{}{
-		map[string]interface{}{"items": []interface{}{1.0}},
-		map[string]interface{}{"x": 1.0},
-	})
-	resized, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = resized.(model).UpdateJsonOutputViewByQuery(".[].items[]")
+func TestAppContinuesAfterAnEditorFailure(t *testing.T) {
+	tests := []struct {
+		name    string
+		tempDir string
+		editor  string
+		want    string
+	}{
+		{"editor exits with an error", t.TempDir(), "false", "Editor failed: exit status 1"},
+		{"no temporary file", "/no/such/folder", "true", "Editor failed: open /no/such/folder"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workingTempDir := t.TempDir()
+			t.Setenv("EDITOR", tt.editor)
+			t.Setenv("TMPDIR", tt.tempDir)
+			m := initializeModel()
+			m.SetJsonData(parseJson(t, shop))
+			tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(120, 40))
+			time.Sleep(100 * time.Millisecond) // Wait for model initialization
+			tm.Send(tea.KeyMsg{Type: tea.KeyCtrlS})
+			teatest.WaitFor(t, tm.Output(), func(output []byte) bool {
+				return strings.Contains(string(output), tt.want)
+			}, teatest.WithDuration(3*time.Second))
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
-	if cmd != nil {
-		t.Error("the editor opens for a query that jq cannot run")
-	}
-	if got := updated.(model).queryHist; got != "" {
-		t.Errorf("history: got %s, want it empty", got)
-	}
-	if want := "Not saved: add ? to skip errors"; !strings.Contains(updated.View(), want) {
-		t.Errorf("the view does not show %q", want)
+			t.Setenv("EDITOR", "true")
+			t.Setenv("TMPDIR", workingTempDir)
+			tm.Send(tea.KeyMsg{Type: tea.KeyCtrlS})
+			time.Sleep(300 * time.Millisecond) // Wait for the editor to close
+			if err := tm.Quit(); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(finalModel(t, tm).View(), "Editor failed") {
+				t.Error("the message stays after the editor works again")
+			}
+		})
 	}
 }
 

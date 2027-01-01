@@ -69,7 +69,7 @@ func Main(version, commit, date string) {
 			os.Exit(1)
 		}
 	} else if len(args) == 0 {
-		cmd := editFileExecCmd(jsonPath)
+		cmd := editorFileExecCmd(jsonPath)
 		err := cmd.Run()
 		if err != nil {
 			fmt.Print(err)
@@ -108,7 +108,7 @@ func Main(version, commit, date string) {
 		os.Exit(1)
 	}
 	if finalModel, ok := finalModel.(model); ok {
-		fmt.Println(jqCommand(finalModel.queryHist+finalModel.queryEval, finalModel.isSlurp))
+		fmt.Println(jqCommand(finalModel.queryEval, finalModel.isSlurp))
 	}
 }
 

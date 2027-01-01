@@ -16,7 +16,7 @@ func TestEditFile(t *testing.T) {
 		t.Errorf("Got error: %v", err)
 	}
 	defer func() { _ = os.Remove(jsonPath) }()
-	editFileExecCmd(jsonPath)
+	editorFileExecCmd(jsonPath)
 	// cmd.Run() will block
 }
 
