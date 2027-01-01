@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itchyny/gojq"
 	"github.com/matsuren/jqcompletion/queryview"
 	"github.com/sahilm/fuzzy"
 )
@@ -285,6 +286,36 @@ func locateCursor(query string) cursor {
 
 func opensArray(beforeBracket string) bool {
 	return beforeBracket == "" || strings.ContainsAny(beforeBracket[len(beforeBracket)-1:], " |,:([{")
+}
+
+func (e *completionEngine) queryBelow(base string, steps []string, baseOutput []interface{}) (string, error) {
+	parsed, err := gojq.Parse(base)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse query: %w", err)
+	}
+	steps = slices.Clone(steps)
+	for i, step := range steps {
+		if isIteration(step) {
+			steps[i] = iterationStep(strings.Join(steps[:i], ""), baseOutput)
+		}
+	}
+	query := strings.TrimSpace(base)
+	canHaveComment := strings.Contains(query, "#")
+	if canHaveComment {
+		// String leaves out comments, which would hide the steps
+		query = parsed.String()
+	}
+	isPath := parsed.FuncDefs == nil && parsed.Term != nil &&
+		(parsed.Term.Type == gojq.TermTypeIdentity || parsed.Term.Type == gojq.TermTypeIndex)
+	if isPath && query != "." {
+		longer := query + strings.Join(steps, "")
+		rows, _ := e.Query(context.Background(), longer)
+		refreshSelectsIt := len(rows) == 0 || rows[0].Query == longer
+		if refreshSelectsIt {
+			return longer, nil
+		}
+	}
+	return pipe(query, joinSteps(steps)), nil
 }
 
 func pipe(first, second string) string {

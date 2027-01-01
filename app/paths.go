@@ -63,16 +63,19 @@ func (n *pathNode) appendRows(rows []queryview.Suggestion, path string, values [
 		rows = append(rows, queryview.Suggestion{Query: path, Hint: n.lengthHint()})
 	}
 	if n.element != nil {
-		inside := path + "[]"
-		if hasIterationError(".[]"+inside, values) {
-			inside += "?"
-		}
-		rows = n.element.appendRows(rows, inside, values)
+		rows = n.element.appendRows(rows, path+iterationStep(path, values), values)
 	}
 	for key, field := range n.fields {
 		rows = field.appendRows(rows, path+fieldAccess(key), values)
 	}
 	return rows
+}
+
+func iterationStep(path string, values []interface{}) string {
+	if hasIterationError(".[]"+path+"[]", values) {
+		return "[]?"
+	}
+	return "[]"
 }
 
 // bareKey matches the keys that jq accepts after a dot without quotes.

@@ -43,6 +43,7 @@ UI Keybindings
 - `/`: Search by value instead of key
 - PgUp/PgDn: Scroll the output
 - Ctrl+t: Switch the output between the JSON and its key tree
+- Click on a line of the key tree: Query that key
 
 ### Builtins and lengths
 
@@ -60,7 +61,7 @@ If the file has a top-level key with the name of a builtin, such as `keys`, the 
 
 ### Key tree
 
-Ctrl+t shows the structure of the output without its values. The query does not change. For `data/sample.json`:
+Ctrl+t shows the structure of the output without its values. The title then starts with `KEY TREE`. Ctrl+t does not change the query. For `data/sample.json`:
 
 ```
 ├ details  [3]
@@ -74,6 +75,8 @@ Ctrl+t shows the structure of the output without its values. The query does not 
 ```
 
 All items of an array share one branch. `size?` means that some items do not have the key. `number | null` means that the type differs.
+
+Click on a line to put its path in the query. For example, a click on `color` gives `.details[].color`. The output and the tree then show only the part below that key. If the output is already the result of a query, the click adds the path to that query.
 
 ### Search by value
 

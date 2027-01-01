@@ -19,6 +19,7 @@ type model struct {
 	rawJsonData    interface{}
 	outputCount    int
 	showsKeyTree   bool
+	treeLines      []treeLine
 	queryEval      string
 	isSlurp        bool
 }
@@ -61,6 +62,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyCtrlS:
 			return m, viewInEditor(m.jsonOutputView.GetJsonData())
 		}
+	case tea.MouseMsg:
+		isLeftClick := msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft
+		if isLeftClick && m.showsKeyTree {
+			return m.openKeyAt(msg.X, msg.Y)
+		}
 	case editorClosedMsg:
 		comment := m.queryEval
 		if msg.err != nil {
@@ -95,6 +101,20 @@ func (m model) acceptValue() (model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m model) openKeyAt(x, y int) (model, tea.Cmd) {
+	line, ok := m.jsonOutputView.LineAt(x-lipgloss.Width(m.jsonKeyView.View()), y)
+	if !ok || len(m.treeLines[line].steps) == 0 {
+		return m, nil
+	}
+	query, err := m.engine.queryBelow(m.queryEval, m.treeLines[line].steps, m.outputValues())
+	if err != nil {
+		panic(err)
+	}
+	m.jsonKeyView.SetQuery(query)
+	m = m.UpdateJsonOutputViewByQuery(query)
+	return m, m.jsonKeyView.RefreshSuggestions()
+}
+
 func (m model) UpdateJsonOutputViewByQuery(query string) model {
 	ctx, cancel := context.WithTimeout(context.Background(), outputLimit)
 	defer cancel()
@@ -124,12 +144,17 @@ func (m *model) drawOutput(jsonData interface{}) {
 		panic(err)
 	}
 	if m.showsKeyTree {
-		values := []interface{}{jsonData}
-		if m.outputCount > 1 {
-			values = jsonData.([]interface{})
-		}
-		m.jsonOutputView.ShowText(keyTree(values))
+		m.treeLines = keyTree(m.outputValues())
+		m.jsonOutputView.ShowText("KEY TREE", treeText(m.treeLines))
 	}
+}
+
+func (m model) outputValues() []interface{} {
+	jsonData := m.jsonOutputView.GetJsonData()
+	if m.outputCount > 1 {
+		return jsonData.([]interface{})
+	}
+	return []interface{}{jsonData}
 }
 
 func (m model) View() string {
@@ -142,6 +167,7 @@ func initializeModel() model {
 	return model{
 		jsonKeyView:    qv,
 		jsonOutputView: jv,
+		queryEval:      ".",
 	}
 }
 

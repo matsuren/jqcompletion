@@ -30,7 +30,10 @@ type Model struct {
 	rows     []int // the first row of each line of text, and the number of rows
 	place    place
 	title    string
+	label    string
 }
+
+var mainColor = lipgloss.Color("63")
 
 var pagingKeysOnly = viewport.KeyMap{
 	PageDown: key.NewBinding(key.WithKeys("pgdown")),
@@ -68,7 +71,7 @@ func (m *Model) SetJsonData(jsonData interface{}) error {
 		return fmt.Errorf("json.MarshalIndent failed: %w", err)
 	}
 	log.Println("Start SetContent")
-	m.ShowText(string(resultBytes))
+	m.ShowText("", string(resultBytes))
 	log.Println("Done SetJsonDataInView")
 
 	// Save jsonData for getter
@@ -76,7 +79,9 @@ func (m *Model) SetJsonData(jsonData interface{}) error {
 	return nil
 }
 
-func (m *Model) ShowText(text string) {
+// ShowText replaces the text. The label before the title tells what the text is, if it is not the JSON.
+func (m *Model) ShowText(label, text string) {
+	m.label = label
 	m.text = text
 	m.wrapText()
 	m.viewport.GotoTop()
@@ -110,9 +115,24 @@ func (m *Model) rememberPlace() {
 		return
 	}
 	top := min(m.viewport.YOffset, m.rows[len(m.rows)-1]-1)
-	line := sort.SearchInts(m.rows, top+1) - 1
+	line := m.lineOfRow(top)
 	height := m.rows[line+1] - m.rows[line]
 	m.place.line, m.place.part = line, float64(top-m.rows[line])/float64(height)
+}
+
+func (m Model) lineOfRow(row int) int {
+	return sort.SearchInts(m.rows, row+1) - 1
+}
+
+// LineAt returns the line of the text at x, y, which start at the top left corner of the pane.
+// ok is false if there is no line, for example on the border or the title.
+func (m Model) LineAt(x, y int) (line int, ok bool) {
+	column := x - m.style.GetBorderLeftSize()
+	paneRow := y - m.style.GetBorderTopSize() - lipgloss.Height(m.titleView())
+	isInText := column >= 0 && column < m.style.GetWidth() && paneRow >= 0 && paneRow < m.viewport.Height
+	line = m.lineOfRow(m.viewport.YOffset + paneRow)
+	isAfterEnd := line >= len(m.rows)-1
+	return line, isInText && !isAfterEnd
 }
 
 func (m *Model) restorePlace() {
@@ -165,7 +185,12 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 }
 
 func (m Model) titleView() string {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color("63")).MaxWidth(m.viewport.Width).Render(m.title)
+	title := lipgloss.NewStyle().Foreground(mainColor).Render(m.title)
+	if m.label != "" {
+		label := lipgloss.NewStyle().Foreground(lipgloss.Color("230")).Background(mainColor).Bold(true).Padding(0, 1)
+		title = label.Render(m.label) + " " + title
+	}
+	return lipgloss.NewStyle().MaxWidth(m.viewport.Width).Render(title)
 }
 
 func (m Model) View() string {
